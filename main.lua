@@ -130,11 +130,14 @@ local state = {
 	vehicleESP = false,
 	lootESP = false,
 	lootFilters = {},
+	lootSearch = "",
+	raidSearch = "",
 	raidESP = false,
 	baseESP = false,
 	baseFilter = {},
 	baseFilterAll = false,
 	targetBase = nil,
+	raidBoxModel = nil,
 	-- utility
 	perf = false,
 	overlay = false,
@@ -3516,7 +3519,6 @@ local function clearTargetBeam()
 		targetBeamPart = nil
 	end
 end
-
 local function updateTargetBeam()
 	local base = state.targetBase
 	local character = LocalPlayer.Character
@@ -3782,7 +3784,6 @@ itemsTab:AddLabel({
 refreshItemsTab()
 
 -- Inventory tab --------------------------------------------------------------
-local INVENTORY_SORTS = { "Name A-Z", "Name Z-A", "Amount high-low", "Amount low-high", "Type" }
 local invSort = "Name A-Z"
 local storageSort = "Name A-Z"
 local selectedStorage = nil
@@ -3881,9 +3882,15 @@ local inventoryGrid = inventoryTab:AddSlotGrid({
 	end,
 })
 local inventorySummary = inventoryTab:AddLabel({ Name = "InventorySummary", Muted = true, Text = "Slots: 0" })
-inventoryTab:AddAccordion({
-	Name = "Inventory sort",
-	Options = INVENTORY_SORTS,
+inventoryTab:AddSegmented({
+	Title = "Inventory sort",
+	Options = {
+		{ Label = "A-Z", Value = "Name A-Z" },
+		{ Label = "Z-A", Value = "Name Z-A" },
+		{ Label = "Amt ↓", Value = "Amount high-low" },
+		{ Label = "Amt ↑", Value = "Amount low-high" },
+		{ Label = "Type", Value = "Type" },
+	},
 	Default = "Name A-Z",
 	Callback = function(value)
 		invSort = value
@@ -3917,9 +3924,15 @@ local storageGrid = inventoryTab:AddSlotGrid({
 	end,
 })
 local storageSummary = inventoryTab:AddLabel({ Name = "StorageSummary", Muted = true, Text = "Storage: none" })
-inventoryTab:AddAccordion({
-	Name = "Storage sort",
-	Options = INVENTORY_SORTS,
+inventoryTab:AddSegmented({
+	Title = "Storage sort",
+	Options = {
+		{ Label = "A-Z", Value = "Name A-Z" },
+		{ Label = "Z-A", Value = "Name Z-A" },
+		{ Label = "Amt ↓", Value = "Amount high-low" },
+		{ Label = "Amt ↑", Value = "Amount low-high" },
+		{ Label = "Type", Value = "Type" },
+	},
 	Default = "Name A-Z",
 	Callback = function(value)
 		storageSort = value
@@ -4056,6 +4069,14 @@ lootTab:AddToggle({
 })
 local lootFilterLabel = lootTab:AddLabel({ Name = "LootFilter", Text = "Tracking: all loot" })
 local refreshLootTab
+lootTab:AddSearchBar({
+	Title = "Search items",
+	Placeholder = "Search items (e.g. rope, signs)...",
+	Callback = function(text)
+		state.lootSearch = text
+		refreshLootTab()
+	end,
+})
 local lootItemSlots = lootTab:AddSlotGrid({
 	Title = "Pick an item to find",
 	Columns = 6,
@@ -4066,6 +4087,26 @@ local lootItemSlots = lootTab:AddSlotGrid({
 			if state.lootFilters[name] then
 				state.lootFilters[name] = nil
 			else
+				state.lootFilters[name] = true
+			end
+		end
+		lootFilterLabel.Set(lootFilterText())
+		if state.lootESP then
+			clearObjectEsp()
+			buildObjectEsp("loot", ESP_COLORS.loot)
+		end
+		refreshLootTab()
+	end,
+})
+lootTab:AddButton({
+	Name = "Select all shown items",
+	Callback = function()
+		if GameData == nil or GameData.lootItemNames == nil then
+			return
+		end
+		local query = string.lower(state.lootSearch or "")
+		for _, name in ipairs(GameData.lootItemNames()) do
+			if query == "" or string.find(string.lower(name), query, 1, true) then
 				state.lootFilters[name] = true
 			end
 		end
@@ -4132,22 +4173,25 @@ refreshLootTab = function()
 	lootFilterLabel.Set(lootFilterText())
 	if GameData.lootItemNames then
 		local slots = {}
+		local query = string.lower(state.lootSearch or "")
 		for _, name in ipairs(GameData.lootItemNames()) do
-			local kind, color = dangerOf(name)
-			local item = GameData.getItem and GameData.getItem(name) or nil
-			local icon = item and item.Image or ""
-			local assetId = type(icon) == "string" and string.match(icon, "id=(%d+)") or nil
-			if assetId then
-				icon = "rbxassetid://" .. assetId
+			if query == "" or string.find(string.lower(name), query, 1, true) then
+				local kind, color = dangerOf(name)
+				local item = GameData.getItem and GameData.getItem(name) or nil
+				local icon = item and item.Image or ""
+				local assetId = type(icon) == "string" and string.match(icon, "id=(%d+)") or nil
+				if assetId then
+					icon = "rbxassetid://" .. assetId
+				end
+				table.insert(slots, {
+					Name = name,
+					Icon = icon,
+					Danger = color,
+					Kind = kind,
+					Data = { Name = name, Source = "loot" },
+					Selected = state.lootFilters[name] == true,
+				})
 			end
-			table.insert(slots, {
-				Name = name,
-				Icon = icon,
-				Danger = color,
-				Kind = kind,
-				Data = { Name = name, Source = "loot" },
-				Selected = state.lootFilters[name] == true,
-			})
 		end
 		lootItemSlots.SetSlots(slots)
 	end
@@ -4160,6 +4204,194 @@ refreshLootTab()
 -- Raid tab -------------------------------------------------------------------
 local RaidUI = {}
 local function buildRaidTab()
+-- map-wide box scan (cards) ----------------------------------------------------
+local function itemIcon(name)
+	local item = GameData and GameData.getItem and GameData.getItem(name)
+	local image = item and item.Image or ""
+	local assetId = type(image) == "string" and string.match(image, "id=(%d+)") or nil
+	if assetId then
+		return "rbxassetid://" .. assetId
+	end
+	return image
+end
+
+local function allBoxInfos()
+	local deployables = deployablesRoot()
+	local origin = localPosition()
+	local infos = {}
+	local seen = {}
+	local bases = {}
+	if deployables then
+		for _, child in ipairs(deployables:GetChildren()) do
+			if child.Name == "Base Claim" and child:IsA("Model") then
+				table.insert(bases, child)
+			end
+		end
+	end
+	local function baseOf(anchor)
+		if anchor == nil or GameData == nil or GameData.baseInsideTC == nil then
+			return nil
+		end
+		for _, base in ipairs(bases) do
+			if GameData.baseInsideTC(base, anchor.Position) == true then
+				return base
+			end
+		end
+		return nil
+	end
+	if deployables then
+		for _, child in ipairs(deployables:GetChildren()) do
+			if child:IsA("Model") and child.Name ~= "Base Claim" then
+				local slots = child:GetAttribute("StorageSlots")
+				if RAID_STORAGE_NAMES[child.Name] or slots ~= nil then
+					local anchor = anchorsOf(child)
+					local distance = origin and anchor and (anchor.Position - origin).Magnitude or 0
+					local contents = GameData and GameData.storageContents and GameData.storageContents(child) or nil
+					table.insert(infos, {
+						Kind = "storage",
+						Model = child,
+						Name = child.Name,
+						Distance = distance,
+						Slots = contents and contents.Slots or 0,
+						Contents = contents,
+						Base = baseOf(anchor),
+					})
+					seen[child] = true
+				end
+			end
+		end
+	end
+	for _, entry in ipairs(nearestNamed(LOOT_CONTAINER_NAMES, lootRoots(), 400, math.huge)) do
+		if not seen[entry.Instance] then
+			seen[entry.Instance] = true
+			local typeName = GameData and GameData.lootContainerType and GameData.lootContainerType(entry.Instance.Name) or nil
+			table.insert(infos, {
+				Kind = "loot",
+				Model = entry.Instance,
+				Name = entry.Instance.Name,
+				Distance = entry.Distance,
+				ContainerType = typeName,
+			})
+		end
+	end
+	local drops = GameData and GameData.droppedItems and GameData.droppedItems(origin) or {}
+	for _, drop in ipairs(drops) do
+		table.insert(infos, {
+			Kind = "drop",
+			Model = drop.Model,
+			Name = drop.Name,
+			Distance = drop.Distance or 0,
+			Amount = drop.Amount,
+		})
+	end
+	table.sort(infos, function(a, b)
+		return a.Distance < b.Distance
+	end)
+	return infos
+end
+
+local function boxInfoMatches(info)
+	if not lootFilterActive() then
+		return true
+	end
+	if info.Kind == "drop" then
+		return lootFilterHas(info.Name)
+	end
+	if info.Kind == "loot" then
+		return info.ContainerType == nil
+			or (GameData and GameData.lootContains and GameData.lootContains(info.ContainerType, next(state.lootFilters)))
+			or lootFilterMatchesContainer(info.Name)
+	end
+	if info.Kind == "storage" then
+		if info.Contents and info.Contents.Known then
+			return contentsMatchFilters(info.Contents.Items)
+		end
+		return true
+	end
+	return true
+end
+
+local function baseCards()
+	local cards = {}
+	for _, row in ipairs(baseClaimRows()) do
+		if row.Data ~= nil then
+			local info = baseInfo(row.Data)
+			local target = info.Model == state.targetBase
+			table.insert(cards, {
+				Title = (target and "★ " or "") .. "Base Claim" .. (info.Id and (" #" .. math.floor(info.Id)) or ""),
+				Subtitle = baseInfoBits(info),
+				Meta = math.floor(info.Distance) .. "m",
+				Hint = info.Decaying and "DECAYING" or (info.Locked and "locked" or "open"),
+				Icon = itemIcon("Base Claim"),
+				Danger = info.Decaying and ESP_COLORS.danger or nil,
+				Data = { Kind = "base", Model = info.Model, Info = info },
+				Selected = target,
+			})
+		end
+	end
+	return cards
+end
+
+local function boxCards()
+	local cards = {}
+	for _, info in ipairs(allBoxInfos()) do
+		if boxInfoMatches(info) then
+			local title, subtitle, hint, danger, icon
+			if info.Kind == "storage" then
+				title = info.Name
+				subtitle = (info.Slots > 0 and (info.Slots .. " slots") or "storage") .. (info.Base and " · in base" or "")
+				icon = itemIcon(info.Name)
+				if info.Contents and info.Contents.Known then
+					subtitle ..= " · " .. #info.Contents.Items .. " items"
+					if contentsMatchFilters(info.Contents.Items) then
+						hint = "★ contains tracked item"
+						danger = ESP_COLORS.ally
+					else
+						hint = "contents loaded"
+					end
+				else
+					hint = "contents ? · open once to load"
+				end
+			elseif info.Kind == "loot" then
+				title = info.Name
+				subtitle = info.ContainerType or "loot container"
+				icon = itemIcon(info.Name)
+				if lootFilterActive() and lootFilterMatchesContainer(info.Name) then
+					hint = "★ may contain tracked item"
+					danger = ESP_COLORS.ally
+				else
+					hint = info.ContainerType and ("loot table: " .. info.ContainerType) or "unknown loot table"
+				end
+			else
+				title = info.Name .. (info.Amount and (" x" .. info.Amount) or "")
+				subtitle = "dropped item"
+				icon = itemIcon(info.Name)
+				if lootFilterHas(info.Name) then
+					hint = "★ tracked"
+					danger = ESP_COLORS.ally
+				else
+					hint = "on the ground"
+				end
+			end
+			table.insert(cards, {
+				Title = title,
+				Subtitle = subtitle,
+				Meta = math.floor(info.Distance) .. "m",
+				Hint = hint,
+				Icon = icon,
+				Danger = danger,
+				Data = info,
+				Selected = state.raidBoxModel == info.Model,
+			})
+		end
+	end
+	local total = #cards
+	while #cards > 80 do
+		table.remove(cards)
+	end
+	return cards, total
+end
+
 raidLootTab:AddLabel({
 	Name = "RaidHeader",
 	Bold = true,
@@ -4274,6 +4506,14 @@ raidLootTab:AddToggle({
 })
 
 local raidFilterLabel = raidLootTab:AddLabel({ Name = "RaidFilter", Text = "Tracking: all loot" })
+raidLootTab:AddSearchBar({
+	Title = "Search raid items",
+	Placeholder = "Search items (e.g. crate, hqm)...",
+	Callback = function(text)
+		state.raidSearch = text
+		refreshRaidFilterGrid()
+	end,
+})
 local raidFilterGrid = raidLootTab:AddSlotGrid({
 	Title = "Items to find (multi-select)",
 	Columns = 6,
@@ -4284,6 +4524,29 @@ local raidFilterGrid = raidLootTab:AddSlotGrid({
 			if state.lootFilters[name] then
 				state.lootFilters[name] = nil
 			else
+				state.lootFilters[name] = true
+			end
+		end
+		refreshRaidFilterGrid()
+		if state.raidESP then
+			buildRaidEsp()
+		end
+		if state.lootESP then
+			clearObjectEsp()
+			buildObjectEsp("loot", ESP_COLORS.loot)
+		end
+		refreshLootTab()
+	end,
+})
+raidLootTab:AddButton({
+	Name = "Select all shown raid items",
+	Callback = function()
+		if GameData == nil or GameData.lootItemNames == nil then
+			return
+		end
+		local query = string.lower(state.raidSearch or "")
+		for _, name in ipairs(GameData.lootItemNames()) do
+			if query == "" or string.find(string.lower(name), query, 1, true) then
 				state.lootFilters[name] = true
 			end
 		end
@@ -4349,52 +4612,61 @@ refreshRaidFilterGrid = function()
 	end
 	raidFilterLabel.Set(lootFilterText())
 	local slots = {}
+	local query = string.lower(state.raidSearch or "")
 	for _, name in ipairs(raidFilterNames()) do
-		local kind, color = dangerOf(name)
-		local item = GameData.getItem and GameData.getItem(name) or nil
-		local icon = item and item.Image or ""
-		local assetId = type(icon) == "string" and string.match(icon, "id=(%d+)") or nil
-		if assetId then
-			icon = "rbxassetid://" .. assetId
+		if query == "" or state.lootFilters[name] or string.find(string.lower(name), query, 1, true) then
+			local kind, color = dangerOf(name)
+			local item = GameData.getItem and GameData.getItem(name) or nil
+			local icon = item and item.Image or ""
+			local assetId = type(icon) == "string" and string.match(icon, "id=(%d+)") or nil
+			if assetId then
+				icon = "rbxassetid://" .. assetId
+			end
+			table.insert(slots, {
+				Name = name,
+				Icon = icon,
+				Danger = color,
+				Kind = kind,
+				Data = { Name = name, Source = "raid" },
+				Selected = state.lootFilters[name] == true,
+			})
 		end
-		table.insert(slots, {
-			Name = name,
-			Icon = icon,
-			Danger = color,
-			Kind = kind,
-			Data = { Name = name, Source = "raid" },
-			Selected = state.lootFilters[name] == true,
-		})
 	end
 	raidFilterGrid.SetSlots(slots)
 end
 
-local raidBaseList = raidLootTab:AddList({
-	Title = "Base claims (click to target)",
-	MaxRows = 10,
-	OnClick = function(row)
-		if row and row.Data then
-			raidBase = row.Data
-			state.targetBase = row.Data
-			raidBox = nil
-			refreshRaidLootTab()
-			buildBaseEsp()
-			updateTargetBeam()
-		end
+local showHoverCard
+local raidPreview, raidHoverInfo, raidBaseCards, raidBoxCards
+
+raidBaseCards = raidLootTab:AddCardGrid({
+	Title = "Base claims (hover details, click target)",
+	CardHeight = 66,
+	OnHover = function(card)
+		showHoverCard(card)
+	end,
+	OnClick = function(card)
+		state.targetBase = card.Data.Model
+		state.raidBoxModel = nil
+		refreshRaidLootTab()
+		showHoverCard(card)
+		buildBaseEsp()
+		updateTargetBeam()
 	end,
 })
-local raidBaseInfo = raidLootTab:AddList({ Title = "Base claim contents", MaxRows = 18 })
-local raidBoxList = raidLootTab:AddList({
-	Title = "Storage boxes in TC (click)",
-	MaxRows = 12,
-	OnClick = function(row)
-		if row and row.Data then
-			raidBox = row.Data
-			refreshRaidLootTab()
-		end
+raidBoxCards = raidLootTab:AddCardGrid({
+	Title = "Boxes in map (nearest 80 · hover items)",
+	CardHeight = 66,
+	OnHover = function(card)
+		showHoverCard(card)
+	end,
+	OnClick = function(card)
+		state.raidBoxModel = card.Data.Model
+		refreshRaidLootTab()
+		showHoverCard(card)
 	end,
 })
-local raidBoxInfo = raidLootTab:AddList({ Title = "Box contents", MaxRows = 14 })
+raidPreview = raidLootTab:AddModelView({ Title = "Hovered box / base model", Size = 160 })
+raidHoverInfo = raidLootTab:AddList({ Title = "Hovered details", MaxRows = 14 })
 raidLootTab:AddButton({
 	Name = "Scan raid targets",
 	Callback = function()
@@ -4407,55 +4679,105 @@ raidLootTab:AddLabel({
 	Text = "กล่องของฐานอื่นจะรู้ของข้างในหลังเปิดกล่องครั้งเดียว (เกมไม่ replicate ก่อนเปิด)",
 })
 
-refreshRaidLootTab = function()
-	raidBaseList.SetRows(baseClaimRows())
-	if raidBase == nil or raidBase.Parent == nil then
-		if raidBase ~= nil and raidBase.Parent == nil then
-			raidBase = nil
-			raidBox = nil
-		end
-		raidTargetLabel.Set("Target: none")
-		raidBaseInfo.SetRows({ { Left = "pick a base above", Right = "-" } })
-		raidBoxList.SetRows({})
-		raidBoxInfo.SetRows({})
+showHoverCard = function(card)
+	local data = card and card.Data
+	if data == nil then
 		return
 	end
-
-	local origin = localPosition()
-	local anchor = anchorsOf(raidBase)
-	local distance = origin and anchor and (anchor.Position - origin).Magnitude or 0
-	local id = readNumber(raidBase, "Id")
-	local info = baseInfo(raidBase)
-	raidTargetLabel.Set("★ Target: Base Claim" .. (id and (" #" .. math.floor(id)) or "") .. " · " .. math.floor(distance) .. "m · " .. baseInfoBits(info))
-	raidBaseInfo.SetRows(baseContentRows(raidBase))
-
-	local boxes = raidBoxes(raidBase)
-	local rows = {}
-	for _, box in ipairs(boxes) do
-		local info = GameData and GameData.storageContents and GameData.storageContents(box.Model) or nil
-		local right = box.Slots .. " slots · " .. math.floor(box.Distance) .. "m"
-		local color = nil
-		if info and info.Known then
-			right ..= " · loaded"
-			color = ESP_COLORS.ally
+	if data.Kind == "base" then
+		local info = data.Info or baseInfo(data.Model)
+		raidPreview:SetModel(data.Model)
+		raidPreview:SetLabel("Base Claim" .. (info.Id and (" #" .. math.floor(info.Id)) or "") .. " · " .. math.floor(info.Distance) .. "m")
+		local rows = baseContentRows(data.Model)
+		local boxes = {}
+		for _, box in ipairs(allBoxInfos()) do
+			if box.Base == data.Model then
+				table.insert(boxes, box)
+			end
 		end
-		table.insert(rows, {
-			Left = box.Name,
-			Right = right,
-			Data = box.Model,
-			RightColor = color,
+		if #boxes > 0 then
+			table.insert(rows, { Left = "Boxes in base", Right = tostring(#boxes) })
+			for index = 1, math.min(#boxes, 6) do
+				local box = boxes[index]
+				local text = box.Name
+				if box.Contents and box.Contents.Known then
+					text ..= " (" .. #box.Contents.Items .. " items)"
+				else
+					text ..= " (?)"
+				end
+				table.insert(rows, { Left = "• " .. text, Right = "" })
+			end
+		end
+		raidHoverInfo.SetRows(rows)
+	elseif data.Kind == "storage" then
+		raidPreview:SetModel(data.Model)
+		raidPreview:SetLabel(data.Name .. " · " .. math.floor(data.Distance) .. "m")
+		raidHoverInfo.SetRows(boxContentRows(data.Model))
+	elseif data.Kind == "loot" then
+		raidPreview:SetModel(data.Model)
+		raidPreview:SetLabel(data.Name .. " · " .. (data.ContainerType or "loot"))
+		local rows = {}
+		local table_ = GameData and GameData.lootTable and data.ContainerType and GameData.lootTable(data.ContainerType) or nil
+		if table_ then
+			for index = 1, math.min(#table_.Rows, 10) do
+				local row = table_.Rows[index]
+				local amount = row.Min == row.Max and tostring(row.Min) or (row.Min .. "-" .. row.Max)
+				table.insert(rows, {
+					Left = row.Item .. " ×" .. amount,
+					Right = row.Chance .. "%",
+					RightColor = state.lootFilters[row.Item] and ESP_COLORS.ally or nil,
+				})
+			end
+		else
+			table.insert(rows, { Left = "no loot table", Right = "-" })
+		end
+		raidHoverInfo.SetRows(rows)
+	else
+		raidPreview:SetModel(GameData and GameData.itemModel and GameData.itemModel(data.Name) or nil)
+		raidPreview:SetLabel(data.Name .. (data.Amount and (" x" .. data.Amount) or ""))
+		raidHoverInfo.SetRows({
+			{ Left = "Dropped item", Right = data.Name },
+			{ Left = "Amount", Right = tostring(data.Amount or 1) },
+			{ Left = "Range", Right = string.format("%.0fm", data.Distance or 0) },
 		})
 	end
-	if #rows == 0 then
-		table.insert(rows, { Left = "no storage boxes in TC", Right = "-" })
-	end
-	raidBoxList.SetRows(rows)
+end
 
-	if raidBox ~= nil and raidBox.Parent ~= nil then
-		raidBoxInfo.SetRows(boxContentRows(raidBox))
+refreshRaidLootTab = function()
+	if GameData == nil then
+		return
+	end
+	raidBaseCards.SetCards(baseCards())
+	local boxList, boxTotal = boxCards()
+	raidBoxCards.SetCards(boxList, boxTotal)
+
+	local base = state.targetBase
+	if base == nil or base.Parent == nil then
+		if base ~= nil and base.Parent == nil then
+			state.targetBase = nil
+			state.raidBoxModel = nil
+		end
+		raidTargetLabel.Set("Target: none")
 	else
-		raidBox = nil
-		raidBoxInfo.SetRows({ { Left = "pick a box above", Right = "-" } })
+		local info = baseInfo(base)
+		raidTargetLabel.Set("★ Target: Base Claim" .. (info.Id and (" #" .. math.floor(info.Id)) or "") .. " · " .. math.floor(info.Distance) .. "m · " .. baseInfoBits(info))
+		if state.raidBoxModel == nil then
+			showHoverCard({ Data = { Kind = "base", Model = base, Info = info } })
+		end
+	end
+
+	if state.raidBoxModel ~= nil then
+		local found = nil
+		for _, info in ipairs(allBoxInfos()) do
+			if info.Model == state.raidBoxModel then
+				found = info
+			end
+		end
+		if found then
+			showHoverCard({ Data = found })
+		else
+			state.raidBoxModel = nil
+		end
 	end
 	refreshRaidFilterGrid()
 end

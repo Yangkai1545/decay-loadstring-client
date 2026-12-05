@@ -1592,6 +1592,183 @@ function Tab:AddList(opts)
 	}
 end
 
+-- A rounded text input (search / filter). Calls opts.Callback(text) as the user
+-- types; SetText updates it without firing.
+function Tab:AddSearchBar(opts)
+	opts = opts or {}
+	local scope = self.Scope
+	local shell = self:_card(84, nil)
+	self:_register(shell.Card, opts.Title or "Search")
+
+	addText(scope, shell.Card, {
+		Name = "Header",
+		Text = opts.Title or "Search",
+		Font = FONT_MEDIUM,
+		TextSize = 12,
+		TextColor3 = THEME.TextMuted,
+		Position = UDim2.fromOffset(16, 0),
+		Size = UDim2.new(1, -32, 0, 32),
+	})
+
+	local shellFrame = scope:New("Frame")({
+		Name = "InputShell",
+		Position = UDim2.fromOffset(12, 34),
+		Size = UDim2.new(1, -24, 0, 38),
+		BackgroundColor3 = THEME.InputBg,
+		BackgroundTransparency = 0.1,
+		BorderSizePixel = 0,
+		Parent = shell.Card,
+		[scope.Children] = {
+			scope:New("UICorner")({ CornerRadius = UDim.new(0, 8) }),
+			scope:New("UIStroke")({
+				Color = THEME.StrokeColor,
+				Transparency = THEME.StrokeIdle,
+				Thickness = 1,
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+			}),
+		},
+	})
+
+	local box = scope:New("TextBox")({
+		Name = "Input",
+		PlaceholderText = opts.Placeholder or "Search...",
+		PlaceholderColor3 = THEME.TextMuted,
+		Text = opts.Default or "",
+		ClearTextOnFocus = false,
+		Font = FONT_REGULAR,
+		TextSize = 12,
+		TextColor3 = THEME.TextPrimary,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Position = UDim2.fromOffset(12, 0),
+		Size = UDim2.new(1, -24, 1, 0),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Parent = shellFrame,
+	})
+
+	local function emit()
+		if opts.Callback then
+			local ok, err = pcall(opts.Callback, box.Text)
+			if not ok then
+				warn("[decayclient] search Callback failed: " .. tostring(err))
+			end
+		end
+	end
+
+	box:GetPropertyChangedSignal("Text"):Connect(emit)
+
+	return {
+		Object = shell.Card,
+		GetText = function()
+			return box.Text
+		end,
+		SetText = function(text)
+			box.Text = tostring(text or "")
+		end,
+	}
+end
+
+-- A single-select segmented control (sort / mode). Options may be strings or
+-- { Label = "...", Value = ... } tables. Calls opts.Callback(value, label).
+function Tab:AddSegmented(opts)
+	opts = opts or {}
+	local scope = self.Scope
+	local options = opts.Options or {}
+	local selected = opts.Default
+	local shell = self:_card(80, nil)
+	self:_register(shell.Card, opts.Title or "Mode")
+
+	addText(scope, shell.Card, {
+		Name = "Header",
+		Text = opts.Title or "Mode",
+		Font = FONT_MEDIUM,
+		TextSize = 13,
+		Position = UDim2.fromOffset(16, 0),
+		Size = UDim2.new(1, -32, 0, 36),
+	})
+
+	local row = scope:New("Frame")({
+		Name = "Segments",
+		Position = UDim2.fromOffset(12, 38),
+		Size = UDim2.new(1, -24, 0, 30),
+		BackgroundColor3 = THEME.InputBg,
+		BackgroundTransparency = 0.35,
+		BorderSizePixel = 0,
+		Parent = shell.Card,
+		[scope.Children] = {
+			scope:New("UICorner")({ CornerRadius = UDim.new(0, 8) }),
+			scope:New("UIListLayout")({
+				Padding = UDim.new(0, 2),
+				SortOrder = Enum.SortOrder.LayoutOrder,
+				FillDirection = Enum.FillDirection.Horizontal,
+				VerticalAlignment = Enum.VerticalAlignment.Center,
+			}),
+		},
+	})
+
+	local entries = {}
+	local function refresh()
+		for _, entry in ipairs(entries) do
+			local on = entry.value == selected
+			entry.button.BackgroundColor3 = on and THEME.AccentPrimary or THEME.CardBg
+			entry.button.BackgroundTransparency = on and 0.1 or 0.55
+			entry.text.TextColor3 = on and THEME.TextPrimary or THEME.TextMuted
+		end
+	end
+
+	for index, option in ipairs(options) do
+		local label = type(option) == "table" and option.Label or tostring(option)
+		local value = type(option) == "table" and option.Value or option
+		local width = math.max(44, #tostring(label) * 7 + 18)
+		local button = scope:New("TextButton")({
+			Name = "Segment" .. index,
+			LayoutOrder = index,
+			Size = UDim2.fromOffset(width, 24),
+			BackgroundColor3 = THEME.CardBg,
+			BackgroundTransparency = 0.55,
+			AutoButtonColor = false,
+			BorderSizePixel = 0,
+			Text = "",
+			Parent = row,
+			[scope.Children] = {
+				scope:New("UICorner")({ CornerRadius = UDim.new(0, 6) }),
+			},
+		})
+		local text = addText(scope, button, {
+			Name = "Text",
+			Text = tostring(label),
+			Font = FONT_MEDIUM,
+			TextSize = 10,
+			TextColor3 = THEME.TextMuted,
+			Size = UDim2.fromScale(1, 1),
+			TextXAlignment = Enum.TextXAlignment.Center,
+		})
+		button.Activated:Connect(function()
+			selected = value
+			refresh()
+			if opts.Callback then
+				local ok, err = pcall(opts.Callback, value, label)
+				if not ok then
+					warn("[decayclient] segment Callback failed: " .. tostring(err))
+				end
+			end
+		end)
+		table.insert(entries, { value = value, label = label, button = button, text = text })
+	end
+
+	refresh()
+	return {
+		Object = shell.Card,
+		SetValue = function(value)
+			selected = value
+			refresh()
+		end,
+		GetValue = function()
+			return selected
+		end,
+	}
+end
+
 -- A row of multi-select chips (used for base filters).
 function Tab:AddChipRow(opts)
 	opts = opts or {}
@@ -1697,6 +1874,213 @@ function Tab:AddChipRow(opts)
 		GetSelected = function()
 			return selected
 		end,
+	}
+end
+
+-- A vertical list of rich cards (icon + title + subtitle + meta), scrolls with
+-- the tab. Hover calls OnHover(card), click calls OnClick(card).
+function Tab:AddCardGrid(opts)
+	opts = opts or {}
+	local scope = self.Scope
+	local cardHeight = opts.CardHeight or 64
+	local gap = opts.Gap or 6
+	local shell = self:_card(44 + cardHeight + 10, nil)
+	self:_register(shell.Card, opts.Title or "Cards")
+
+	addText(scope, shell.Card, {
+		Name = "Header",
+		Text = opts.Title or "Cards",
+		Font = FONT_MEDIUM,
+		TextSize = 13,
+		Position = UDim2.fromOffset(16, 0),
+		Size = UDim2.new(1, -120, 0, 40),
+	})
+	local countLabel = addText(scope, shell.Card, {
+		Name = "Count",
+		Text = "0",
+		Font = FONT_MONO,
+		TextSize = 11,
+		TextColor3 = THEME.TextMuted,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Position = UDim2.new(1, -16, 0, 0),
+		Size = UDim2.fromOffset(80, 40),
+	})
+
+	local list = scope:New("Frame")({
+		Name = "Cards",
+		Position = UDim2.fromOffset(12, 42),
+		Size = UDim2.new(1, -20, 0, cardHeight),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Parent = shell.Card,
+		[scope.Children] = {
+			scope:New("UIListLayout")({
+				Padding = UDim.new(0, gap),
+				SortOrder = Enum.SortOrder.LayoutOrder,
+				FillDirection = Enum.FillDirection.Vertical,
+			}),
+		},
+	})
+
+	local live = {}
+
+	local function clear()
+		for _, entry in ipairs(live) do
+			pcall(function()
+				entry.frame:Destroy()
+			end)
+		end
+		live = {}
+	end
+
+	local function setCards(cards, total)
+		clear()
+		cards = cards or {}
+		total = total or #cards
+		for index, data in ipairs(cards) do
+			local card = Instance.new("TextButton")
+			card.Name = "ItemCard" .. index
+			card.LayoutOrder = index
+			card.Size = UDim2.new(1, 0, 0, cardHeight)
+			card.BackgroundColor3 = data.Selected and THEME.CardHover or THEME.CardBg
+			card.BackgroundTransparency = data.Selected and 0.25 or 0.02
+			card.BorderSizePixel = 0
+			card.AutoButtonColor = false
+			card.Text = ""
+			card.ClipsDescendants = true
+			card.Parent = list
+
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0, 10)
+			corner.Parent = card
+
+			local stroke = Instance.new("UIStroke")
+			stroke.Color = data.Selected and THEME.AccentPrimary or THEME.StrokeColor
+			stroke.Transparency = data.Selected and 0.1 or THEME.StrokeIdle
+			stroke.Thickness = data.Selected and 1.6 or 1
+			stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+			stroke.Parent = card
+
+			if data.Selected then
+				local bar = Instance.new("Frame")
+				bar.Name = "SelectedBar"
+				bar.AnchorPoint = Vector2.new(0, 0.5)
+				bar.Position = UDim2.new(0, 4, 0.5, 0)
+				bar.Size = UDim2.new(0, 3, 1, -18)
+				bar.BackgroundColor3 = THEME.AccentPrimary
+				bar.BorderSizePixel = 0
+				bar.Parent = card
+				local barCorner = Instance.new("UICorner")
+				barCorner.CornerRadius = UDim.new(1, 0)
+				barCorner.Parent = bar
+			end
+
+			local icon = Instance.new("ImageLabel")
+			icon.Name = "Icon"
+			icon.BackgroundColor3 = THEME.InputBg
+			icon.BackgroundTransparency = 0.15
+			icon.Position = UDim2.fromOffset(12, (cardHeight - 44) / 2)
+			icon.Size = UDim2.fromOffset(44, 44)
+			icon.Image = data.Icon or ""
+			icon.ScaleType = Enum.ScaleType.Fit
+			icon.BorderSizePixel = 0
+			icon.Parent = card
+			local iconCorner = Instance.new("UICorner")
+			iconCorner.CornerRadius = UDim.new(0, 8)
+			iconCorner.Parent = icon
+
+			local title = Instance.new("TextLabel")
+			title.Name = "Title"
+			title.BackgroundTransparency = 1
+			title.Position = UDim2.fromOffset(66, 7)
+			title.Size = UDim2.new(1, -140, 0, 18)
+			title.Font = FONT_MEDIUM
+			title.TextSize = 13
+			title.TextColor3 = THEME.TextPrimary
+			title.TextXAlignment = Enum.TextXAlignment.Left
+			title.TextTruncate = Enum.TextTruncate.AtEnd
+			title.Text = tostring(data.Title or "")
+			title.Parent = card
+
+			local subtitle = Instance.new("TextLabel")
+			subtitle.Name = "Subtitle"
+			subtitle.BackgroundTransparency = 1
+			subtitle.Position = UDim2.fromOffset(66, 26)
+			subtitle.Size = UDim2.new(1, -140, 0, 14)
+			subtitle.Font = FONT_REGULAR
+			subtitle.TextSize = 10
+			subtitle.TextColor3 = THEME.TextMuted
+			subtitle.TextXAlignment = Enum.TextXAlignment.Left
+			subtitle.TextTruncate = Enum.TextTruncate.AtEnd
+			subtitle.Text = tostring(data.Subtitle or "")
+			subtitle.Parent = card
+
+			local meta = Instance.new("TextLabel")
+			meta.Name = "Meta"
+			meta.AnchorPoint = Vector2.new(1, 0)
+			meta.Position = UDim2.new(1, -12, 0, 7)
+			meta.Size = UDim2.fromOffset(72, 20)
+			meta.BackgroundTransparency = 1
+			meta.Font = FONT_MONO
+			meta.TextSize = 11
+			meta.TextColor3 = data.MetaColor or THEME.AccentGlow
+			meta.TextXAlignment = Enum.TextXAlignment.Right
+			meta.TextTruncate = Enum.TextTruncate.AtEnd
+			meta.Text = tostring(data.Meta or "")
+			meta.Parent = card
+
+			local hint = Instance.new("TextLabel")
+			hint.Name = "Hint"
+			hint.BackgroundTransparency = 1
+			hint.Position = UDim2.fromOffset(66, 42)
+			hint.Size = UDim2.new(1, -140, 0, 12)
+			hint.Font = FONT_REGULAR
+			hint.TextSize = 9
+			hint.TextColor3 = data.Danger or THEME.TextMuted
+			hint.TextXAlignment = Enum.TextXAlignment.Left
+			hint.TextTruncate = Enum.TextTruncate.AtEnd
+			hint.Text = tostring(data.Hint or "")
+			hint.Parent = card
+
+			card.MouseEnter:Connect(function()
+				if not data.Selected then
+					card.BackgroundColor3 = THEME.CardHover
+				end
+				stroke.Transparency = 0.6
+				if opts.OnHover then
+					local ok, err = pcall(opts.OnHover, data, index)
+					if not ok then
+						warn("[decayclient] card OnHover failed: " .. tostring(err))
+					end
+				end
+			end)
+			card.MouseLeave:Connect(function()
+				if not data.Selected then
+					card.BackgroundColor3 = THEME.CardBg
+				end
+				stroke.Transparency = data.Selected and 0.1 or THEME.StrokeIdle
+			end)
+			card.Activated:Connect(function()
+				if opts.OnClick then
+					local ok, err = pcall(opts.OnClick, data, index)
+					if not ok then
+						warn("[decayclient] card OnClick failed: " .. tostring(err))
+					end
+				end
+			end)
+
+			table.insert(live, { frame = card })
+		end
+		list.Size = UDim2.new(1, -20, 0, #cards * (cardHeight + gap))
+		shell.Card.Size = UDim2.new(1, -8, 0, 44 + #cards * (cardHeight + gap) + 10)
+		countLabel.Text = total > #cards and (#cards .. "/" .. total) or tostring(total)
+	end
+
+	setCards({})
+
+	return {
+		Object = shell.Card,
+		SetCards = setCards,
 	}
 end
 

@@ -106,6 +106,46 @@ local function activateOption(accordionTitle, optionText)
 	target.Activated:Fire()
 end
 
+local function fireSegment(title, optionText)
+	local label = findByText(title)
+	check(label ~= nil, "segment card: " .. title)
+	local target = nil
+	walk(label.Parent, function(instance)
+		if instance.ClassName == "TextButton" and string.match(instance.Name, "^Segment%d+$") then
+			for _, child in ipairs(instance:GetChildren()) do
+				if child.ClassName == "TextLabel" and child.Text == optionText then
+					target = instance
+				end
+			end
+		end
+	end)
+	check(target ~= nil, "segment option: " .. title .. " -> " .. optionText)
+	target.Activated:Fire()
+end
+
+local function slotCount(card)
+	local count = 0
+	for _, instance in ipairs(card:GetDescendants()) do
+		if instance.ClassName == "TextButton" and string.match(instance.Name, "^Slot%d+$") then
+			count += 1
+		end
+	end
+	return count
+end
+
+local function firstSlotName(card)
+	for _, instance in ipairs(card:GetDescendants()) do
+		if instance.ClassName == "TextButton" and string.match(instance.Name, "^Slot%d+$") then
+			for _, child in ipairs(instance:GetChildren()) do
+				if child.ClassName == "TextLabel" and child.Name == "Name" then
+					return child.Text
+				end
+			end
+		end
+	end
+	return nil
+end
+
 -- shell ------------------------------------------------------------------------
 check(client ~= nil and client.Window ~= nil, "main returned a window")
 check(client.Window.Width == 760, "window starts at 760 wide")
@@ -429,38 +469,88 @@ containerHit.Activated:Fire()
 local lootTableHeader = findByText("Loot table (click a container)")
 check(lootTableHeader ~= nil and rowCount(lootTableHeader.Parent) > 0, "loot table shown")
 check(findByText("★ Road Signs ×2") ~= nil or findLabelStarting("★ Road Signs") ~= nil, "loot table marks the tracked item")
+fireButton("Clear loot filter")
+
+local lootSearchHeader = findLabelStarting("Search items")
+check(lootSearchHeader ~= nil, "loot search bar exists")
+local lootSearchInput = findIn(lootSearchHeader.Parent, function(instance)
+	return instance.ClassName == "TextBox"
+end)
+check(lootSearchInput ~= nil, "loot search input is a text box")
+lootSearchInput.Text = "Rope"
+local lootPickHeaderFiltered = findLabelStarting("Pick an item to find")
+check(slotCount(lootPickHeaderFiltered.Parent) == 1, "loot search filters the picker")
+check(firstSlotName(lootPickHeaderFiltered.Parent) == "Rope", "loot search keeps only Rope")
+fireButton("Select all shown items")
+check(string.find(lootFilterLabel.Text, "Rope", 1, true) ~= nil, "select all shown selects the visible item")
+lootSearchInput.Text = ""
+check(slotCount(lootPickHeaderFiltered.Parent) > 1, "clearing search restores the picker")
+fireButton("Clear loot filter")
+
+local function cardCount(card)
+	local count = 0
+	for _, instance in ipairs(card:GetDescendants()) do
+		if instance.ClassName == "TextButton" and string.match(instance.Name, "^ItemCard%d+$") then
+			count += 1
+		end
+	end
+	return count
+end
 
 local basesHeader = findLabelStarting("Base claims")
-check(basesHeader ~= nil, "raid base list exists")
-check(rowCount(basesHeader.Parent) > 0, "raid base rows rendered")
-local baseHit = nil
+check(basesHeader ~= nil, "raid base cards exist")
+check(cardCount(basesHeader.Parent) > 0, "raid base cards rendered")
+local baseCard = nil
 for _, instance in ipairs(basesHeader.Parent:GetDescendants()) do
-	if instance.Name == "Hit" then
-		baseHit = instance
+	if instance.ClassName == "TextButton" and string.match(instance.Name, "^ItemCard%d+$") then
+		baseCard = instance
 		break
 	end
 end
-check(baseHit ~= nil, "base row clickable")
-baseHit.Activated:Fire()
-check(findByText("Metal structures") ~= nil, "base claim shows Metal structures")
-check(findByText("Upkeep left") ~= nil, "base claim shows upkeep")
+check(baseCard ~= nil, "base card clickable")
+baseCard.Activated:Fire()
+check(findByText("Metal structures") ~= nil, "base hover shows Metal structures")
+check(findByText("Upkeep left") ~= nil, "base hover shows upkeep")
 
-local boxesHeader = findLabelStarting("Storage boxes in TC")
-check(boxesHeader ~= nil and rowCount(boxesHeader.Parent) > 0, "raid storage boxes listed")
-local boxHit = nil
+local boxesHeader = findLabelStarting("Boxes in map")
+check(boxesHeader ~= nil and cardCount(boxesHeader.Parent) > 0, "map box cards listed")
+local boxCard = nil
 for _, instance in ipairs(boxesHeader.Parent:GetDescendants()) do
-	if instance.Name == "Hit" then
-		for _, child in ipairs(instance.Parent:GetChildren()) do
-			if child.ClassName == "TextLabel" and child.Text == "Wooden Crate" then
-				boxHit = instance
+	if instance.ClassName == "TextButton" and string.match(instance.Name, "^ItemCard%d+$") then
+		for _, child in ipairs(instance:GetChildren()) do
+			if child.ClassName == "TextLabel" and child.Name == "Title" and child.Text == "Wooden Crate" then
+				boxCard = instance
 			end
 		end
 	end
 end
-check(boxHit ~= nil, "Wooden Crate row clickable")
-boxHit.Activated:Fire()
-check(findByText("Rifle Bullet") ~= nil, "box contents show a known item")
-check(findByText("x50") ~= nil, "box contents show item amount")
+check(boxCard ~= nil, "Wooden Crate card clickable")
+boxCard.Activated:Fire()
+check(findByText("Rifle Bullet") ~= nil, "box hover shows a known item")
+check(findByText("x50") ~= nil, "box hover shows item amount")
+
+local function findCardByTitle(title)
+	for _, instance in ipairs(findLabelStarting("Boxes in map").Parent:GetDescendants()) do
+		if instance.ClassName == "TextButton" and string.match(instance.Name, "^ItemCard%d+$") then
+			for _, child in ipairs(instance:GetChildren()) do
+				if child.ClassName == "TextLabel" and child.Name == "Title" and child.Text == title then
+					return instance
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local militaryCard = findCardByTitle("Military Crate")
+check(militaryCard ~= nil, "loot container appears as a card")
+militaryCard.Activated:Fire()
+check(findByText("Rope") ~= nil, "loot card hover shows loot table item")
+local selectedMilitary = findCardByTitle("Military Crate")
+local selectedBar = selectedMilitary and findIn(selectedMilitary, function(instance)
+	return instance.Name == "SelectedBar"
+end)
+check(selectedBar ~= nil, "clicked box card is highlighted")
 
 -- base ESP / filter / target -----------------------------------------------------
 fireButton("Base Claim ESP (range + materials)")
@@ -493,9 +583,9 @@ end)
 check(hqmChip ~= nil, "HQM filter chip exists")
 hqmChip.Activated:Fire()
 local baseListHeader = findLabelStarting("Base claims")
-check(rowCount(baseListHeader.Parent) == 1, "HQM filter hides bases without HQM")
+check(cardCount(baseListHeader.Parent) == 1, "HQM filter hides bases without HQM")
 fireButton("Clear base filter")
-check(rowCount(baseListHeader.Parent) == 2, "clear base filter restores both bases")
+check(cardCount(baseListHeader.Parent) == 2, "clear base filter restores both bases")
 
 fireButton("Clear base target")
 RunService.Heartbeat:Fire(0.4)
@@ -507,6 +597,20 @@ RunService.Heartbeat:Fire(3.2)
 check(countIn(Workspace, function(instance)
 	return instance.Name == "decay_base_esp"
 end) == 0, "base ESP clears when off")
+
+local raidSearchHeader = findLabelStarting("Search raid items")
+check(raidSearchHeader ~= nil, "raid search bar exists")
+local raidSearchInput = findIn(raidSearchHeader.Parent, function(instance)
+	return instance.ClassName == "TextBox"
+end)
+raidSearchInput.Text = "Rope"
+local raidPickHeader = findLabelStarting("Items to find (multi-select)")
+check(slotCount(raidPickHeader.Parent) == 1, "raid search filters the picker")
+fireButton("Select all shown raid items")
+local raidFilterLabel = findByName("RaidFilter")
+check(raidFilterLabel ~= nil and string.find(raidFilterLabel.Text, "Rope", 1, true) ~= nil, "raid select-all selects the visible item")
+raidSearchInput.Text = ""
+fireButton("Clear raid item filter")
 
 -- steady aim + esp distance -------------------------------------------------------
 fireButton("Steady aim (no sway / recoil)")
@@ -540,7 +644,7 @@ local invHeader = findByText("My inventory (sorted)")
 check(invHeader ~= nil, "inventory sort grid exists")
 check(firstSlotName(invHeader.Parent) == "Dynamite", "inventory default sort is Name A-Z")
 
-activateOption("Inventory sort", "Amount high-low")
+fireSegment("Inventory sort", "Amt ↓")
 local invHeader2 = findByText("My inventory (sorted)")
 check(firstSlotName(invHeader2.Parent) == "Gunpowder", "inventory sort by amount high-low works")
 

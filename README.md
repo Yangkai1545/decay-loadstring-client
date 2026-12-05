@@ -51,9 +51,9 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 - รวมทุกแหล่งที่ replicate: held, skin, crafting queue, research, Using/DamagedBy
 
 **Inventory (แท็บใหม่)**
-- **Sort inventory**: slot grid ของไอเทมที่ถือ (Inventory/Hotbar/Backpack/Armor) เรียงได้จริงใน UI: Name A-Z / Name Z-A / Amount high-low / Amount low-high / Type
-- **Sort storage**: เลือกเปิด storage (จาก `PlayerGui.StorageViews`) แล้วเรียง slot ด้วย sort เดียวกัน + แสดงจำนวน/ไอเทม
-- คลิก slot ดูโมเดล 3D + ข้อมูลไอเทม
+- **Sort inventory**: slot grid ของไอเทมที่ถือ (Inventory/Hotbar/Backpack/Armor) เรียงได้จริงใน UI — segmented bar `A-Z | Z-A | Amt↓ | Amt↑ | Type` (คลิกครั้งเดียว ไม่ต้องเปิด accordion)
+- **Sort storage**: เลือกเปิด storage (จาก `PlayerGui.StorageViews`) แล้วเรียง slot ด้วย segmented bar เดียวกัน + แสดงจำนวน/ไอเทม
+- คลิก slot ดูโมเดล 3D + ข้อมูลไอเทม (slot ที่เลือกมี ✓ + ขอบ accent)
 - หมายเหตุ: การเรียงเป็น**มุมมอง client** ไม่ได้ย้าย slot จริงในเกม (ไม่ยิง remote; ของจริงเป็น server-side)
 
 **Resources (แท็บใหม่)**
@@ -62,16 +62,17 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 
 **Loot (แท็บใหม่)**
 - Loot ESP แยกจาก resource: กล่อง/ถัง/supply drop + ของที่ตกอยู่บนพื้น (อ่าน `ItemName/Amount` จากโมเดลใน Workspace)
-- **Pick items to find (multi-select)**: slot grid ของไอเทมทุกอย่างที่อยู่ใน loot table — คลิกเลือกได้หลายไอเทมพร้อมกัน, มีปุ่ม Clear
+- **Pick items to find (multi-select)**: slot grid ของไอเทมทุกอย่างที่อยู่ใน loot table — คลิกเลือกได้หลายไอเทมพร้อมกัน, มี **ช่องค้นหา**, **Select all shown items** และ Clear
 - Containers nearby: แสดงเฉพาะชนิดที่ loot table มีไอเทมที่เลือก (อย่างน้อย 1), คลิกเพื่อดู **loot table** (item/โอกาส/จำนวน) พร้อมไฮไลต์ไอเทมที่เลือก
 
 **Raid (แท็บใหม่)**
 - **Base Claim ESP (range + materials)**: label เหนือฐานทุกหลัง — `Base #id · 120m · HQM2 M5 S3 W10 · 3c · HP…` (สีตาม target/locked/decaying)
 - **Base filter (multi-chip)**: HQM / Metal / Stone / Wood / Crates — แสดงฐานที่มีอย่างน้อย 1 อย่าง (หรือ Require all) + Clear
-- **Target base**: คลิกแถว → แถว highlight + ESP `★ TARGET` + **beam จากตัวเราไปฐาน**; ปุ่ม Next nearest / Clear target
+- **Base claims เป็น scroll cards**: การ์ดละฐาน (ไอคอน + ชื่อ + วัสดุ + ระยะ + สถานะ) — **hover ดูรายละเอียด + โมเดล 3D**, คลิกเพื่อตั้ง target
+- **Boxes in map เป็น scroll cards**: สแกน**กล่อง/ถัง/storage/loot container/ของตกพื้นทั้งแมพ** (ใกล้สุดก่อน, แสดง 80 ใบแรกพร้อมจำนวนทั้งหมด) — hover ดูของข้างใน/ loot table + โมเดล 3D
+- **Target base**: คลิกการ์ด → การ์ด highlight + ESP `★ TARGET` + **beam จากตัวเราไปฐาน**; ปุ่ม Next nearest / Clear target
 - **Raid ESP (all storage / loot in map)**: highlight **ทุกกล่อง/ถัง/storage/dropped item ทั้งแมพ** (ไม่จำกัดฐาน) — label บอกชื่อ, จำนวน slot, จำนวนของที่รู้, `★` เมื่อตรงไอเทมที่เลือก
-- **Items to find (multi-select)**: เลือกได้หลายไอเทม (รวมของที่เคยเปิดใน storage) ใช้ร่วมกับ Loot/Raid ESP
-- เลือก **Base Claim** ที่จะ raid จากรายการ (ระยะ + วัสดุโดยย่อ)
+- **Items to find (multi-select)**: เลือกได้หลายไอเทม (รวมของที่เคยเปิดใน storage) + **ช่องค้นหา**, **Select all shown raid items**, Clear — ใช้ร่วมกับ Loot/Raid ESP และตัวกรองการ์ด
 - Base claim contents: Health, จำนวนโครงสร้างแยกวัสดุ (Wood/Stone/Metal/HQM), upkeep left/day, security, TC range, turrets/traps/doors, **raid cost รวม (C4/Rockets/Dynamite)** และสถานะ decaying
 - Storage boxes ใน TC: Wooden Crate / Furnace / Large Furnace / Campfire / Sleeping Bag / Base Claim ฯลฯ
 - คลิกกล่อง → **Box contents**: ถ้าเคยเปิดกล่องนั้นแล้วจะอ่านของจริงจาก `PlayerGui.StorageViews` ได้ (ชื่อ + จำนวน); ถ้ายังไม่เคยเปิดจะบอกจำนวน slot และ "contents not replicated"
@@ -172,7 +173,7 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tests\run_gamedata_test.ps1   # 98 checks
-powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 164 checks (mock datamodel)
+powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 186 checks (mock datamodel)
 powershell -ExecutionPolicy Bypass -File tests\run_feed_test.ps1       # 44 checks
 ```
 

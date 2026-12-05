@@ -458,7 +458,15 @@ instanceMeta.__newindex = function(self, key, value)
 		end
 		return
 	end
+	local old = self._props[key]
 	self._props[key] = value
+	if old ~= value then
+		local signals = rawget(self, "_signals")
+		local signal = signals and signals["Changed:" .. tostring(key)]
+		if signal then
+			signal:Fire(value)
+		end
+	end
 end
 
 Instance = {}
@@ -723,6 +731,12 @@ local LootSettings = {
 				{ Item = "Road Signs", Chance = 15, MinAmount = 2, MaxAmount = 2 },
 			},
 		},
+		MilitaryCrate = {
+			LootRolls = { { Count = 1, Chance = 93 } },
+			LootTable = {
+				{ Item = "Rope", Chance = 20, MinAmount = 1, MaxAmount = 2 },
+			},
+		},
 	},
 }
 moduleScript("LootSettings", LootSettings)
@@ -862,6 +876,9 @@ local system2 = makeValue("Folder", "System", nil)
 system2:Add(makeValue("Vector3Value", "Top", Vector3.new(30, 100, 30)))
 system2:Add(makeValue("Vector3Value", "Bot", Vector3.new(10, -100, 10)))
 baseClaim2:Add(system2)
+
+local militaryCrate = makeModel("Military Crate", Vector3.new(30, 0, 30))
+militaryCrate.Parent = playerBuilt
 
 local torchDrop = Instance.new("Model")
 torchDrop.Name = "Torch"
