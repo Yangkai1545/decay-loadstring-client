@@ -971,6 +971,46 @@ function GameData.storageContents(instance)
 	return out
 end
 
+-- Opened storage views (PlayerGui.StorageViews): each child is keyed by the
+-- storage's StorageKey attribute; Storage/SlotN/ItemName/Amount is what the game
+-- received when that storage was opened.
+function GameData.storageViews(playerGui)
+	local views = {}
+	if playerGui == nil then
+		return views
+	end
+	local folder = playerGui:FindFirstChild("StorageViews")
+	if folder == nil then
+		return views
+	end
+	for _, view in ipairs(folder:GetChildren()) do
+		local storage = view:FindFirstChild("Storage")
+		if storage then
+			local slots = {}
+			for _, slot in ipairs(storage:GetChildren()) do
+				local itemName = slot:FindFirstChild("ItemName")
+				local amount = slot:FindFirstChild("Amount")
+				if itemName and itemName:IsA("ValueBase") and type(itemName.Value) == "string" and itemName.Value ~= "" then
+					table.insert(slots, {
+						Slot = slot.Name,
+						Name = itemName.Value,
+						Amount = amount and math.floor(tonumber(amount.Value) or 0) or 1,
+					})
+				end
+			end
+			table.insert(views, {
+				Key = view.Name,
+				Slots = slots,
+				Object = view,
+			})
+		end
+	end
+	table.sort(views, function(a, b)
+		return a.Key < b.Key
+	end)
+	return views
+end
+
 function GameData.heliInfo()	local replicated = service("ReplicatedStorage")
 	local heli = replicated and replicated:FindFirstChild("PatrolHeli")
 	if heli == nil then

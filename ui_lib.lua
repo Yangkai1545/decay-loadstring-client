@@ -520,9 +520,9 @@ function Library:CreateWindow(opts)
 		ZIndex = 1,
 		AnchorPoint = Vector2.new(0, 0),
 		Position = scope:Computed(function(use)
-			return UDim2.new(0, 0, 0, 8 + (use(pillY) - 1) * 40)
+			return UDim2.new(0, 0, 0, 8 + (use(pillY) - 1) * 38)
 		end),
-		Size = UDim2.new(1, 0, 0, 36),
+		Size = UDim2.new(1, 0, 0, 34),
 		BackgroundColor3 = THEME.CardBg,
 		BackgroundTransparency = 0.05,
 		BorderSizePixel = 0,
@@ -768,7 +768,7 @@ function Window:AddTab(opts)
 	local button = scope:New("TextButton")({
 		Name = name,
 		LayoutOrder = index,
-		Size = UDim2.new(1, 0, 0, 36),
+		Size = UDim2.new(1, 0, 0, 34),
 		BackgroundTransparency = scope:Computed(function(use)
 			return 1 - use(activeAmt) * 0.0 - use(hoverAmt) * 0.45
 		end),

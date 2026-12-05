@@ -448,6 +448,47 @@ local distanceBillboard = findIn(Workspace, function(instance)
 end)
 check(distanceBillboard ~= nil and distanceBillboard.MaxDistance == 600, "player ESP uses the default 600 distance")
 
+-- inventory / storage sort -------------------------------------------------------
+local function firstSlotName(card)
+	for _, instance in ipairs(card:GetDescendants()) do
+		if instance.ClassName == "TextButton" and string.match(instance.Name, "^Slot%d+$") then
+			for _, child in ipairs(instance:GetChildren()) do
+				if child.ClassName == "TextLabel" and child.Name == "Name" then
+					return child.Text
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local invHeader = findByText("My inventory (sorted)")
+check(invHeader ~= nil, "inventory sort grid exists")
+check(firstSlotName(invHeader.Parent) == "Dynamite", "inventory default sort is Name A-Z")
+
+activateOption("Inventory sort", "Amount high-low")
+local invHeader2 = findByText("My inventory (sorted)")
+check(firstSlotName(invHeader2.Parent) == "Gunpowder", "inventory sort by amount high-low works")
+
+local storageHeader = findByText("Opened storages (click)")
+check(storageHeader ~= nil, "opened storage list exists")
+local storageHit = nil
+for _, instance in ipairs(storageHeader.Parent:GetDescendants()) do
+	if instance.Name == "Hit" then
+		for _, child in ipairs(instance.Parent:GetChildren()) do
+			if child.ClassName == "TextLabel" and child.Text == "crate1" then
+				storageHit = instance
+			end
+		end
+	end
+end
+check(storageHit ~= nil, "opened storage row clickable")
+storageHit.Activated:Fire()
+
+local storageGridHeader = findByText("Storage slots (sorted)")
+check(storageGridHeader ~= nil, "storage sort grid exists")
+check(firstSlotName(storageGridHeader.Parent) == "Rifle Bullet", "storage slots render sorted item")
+
 -- toast + unload -----------------------------------------------------------------client.Window:Notify({ Title = "test", Text = "toast" })
 RunService.Heartbeat:Fire(0.6)
 

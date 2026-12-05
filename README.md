@@ -50,6 +50,12 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 - คลิก slot → โมเดล 3D + สถิติ (type/damage/explosion/magazine/source)
 - รวมทุกแหล่งที่ replicate: held, skin, crafting queue, research, Using/DamagedBy
 
+**Inventory (แท็บใหม่)**
+- **Sort inventory**: slot grid ของไอเทมที่ถือ (Inventory/Hotbar/Backpack/Armor) เรียงได้จริงใน UI: Name A-Z / Name Z-A / Amount high-low / Amount low-high / Type
+- **Sort storage**: เลือกเปิด storage (จาก `PlayerGui.StorageViews`) แล้วเรียง slot ด้วย sort เดียวกัน + แสดงจำนวน/ไอเทม
+- คลิก slot ดูโมเดล 3D + ข้อมูลไอเทม
+- หมายเหตุ: การเรียงเป็น**มุมมอง client** ไม่ได้ย้าย slot จริงในเกม (ไม่ยิง remote; ของจริงเป็น server-side)
+
 **Resources (แท็บใหม่)**
 - รายชื่อ resource ทุกชนิด (Metal Ore / Stone / Sulfur Ore / Tree / Wood / Cloth / Mushrooms) พร้อมจำนวน, ระยะใกล้สุด, amount รวม
 - Resource filter (All / รายชนิด) + Resource ESP + ตาราง node ใกล้สุด (stage/HP/amount)
@@ -161,7 +167,7 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tests\run_gamedata_test.ps1   # 98 checks
-powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 127 checks (mock datamodel)
+powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 136 checks (mock datamodel)
 powershell -ExecutionPolicy Bypass -File tests\run_feed_test.ps1       # 44 checks
 ```
 

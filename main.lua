@@ -2393,6 +2393,7 @@ combat:AddAccordion({
 local intel = window:AddTab({ Name = "Intel", Icon = "Map" })
 local world = window:AddTab({ Name = "World", Icon = "Box" })
 local itemsTab = window:AddTab({ Name = "Items", Icon = "User" })
+local inventoryTab = window:AddTab({ Name = "Inventory", Icon = "Gauge" })
 local resourcesTab = window:AddTab({ Name = "Resources", Icon = "Sun" })
 local lootTab = window:AddTab({ Name = "Loot", Icon = "Skull" })
 local raidLootTab = window:AddTab({ Name = "Raid", Icon = "Target" })
@@ -3282,6 +3283,225 @@ itemsTab:AddLabel({
 
 refreshItemsTab()
 
+-- Inventory tab --------------------------------------------------------------
+local INVENTORY_SORTS = { "Name A-Z", "Name Z-A", "Amount high-low", "Amount low-high", "Type" }
+local invSort = "Name A-Z"
+local storageSort = "Name A-Z"
+local selectedStorage = nil
+local selectedInvName = nil
+
+local function itemTypeOf(name)
+	local item = GameData and GameData.getItem and GameData.getItem(name)
+	return item and item.Type or "Other"
+end
+
+local function sortSlotList(slots, mode)
+	local copy = {}
+	for index, slot in ipairs(slots) do
+		copy[index] = slot
+	end
+	table.sort(copy, function(a, b)
+		local aType = itemTypeOf(a.Name)
+		local bType = itemTypeOf(b.Name)
+		if mode == "Name Z-A" then
+			if a.Name ~= b.Name then
+				return a.Name > b.Name
+			end
+		elseif mode == "Amount high-low" then
+			if (a.Amount or 0) ~= (b.Amount or 0) then
+				return (a.Amount or 0) > (b.Amount or 0)
+			end
+		elseif mode == "Amount low-high" then
+			if (a.Amount or 0) ~= (b.Amount or 0) then
+				return (a.Amount or 0) < (b.Amount or 0)
+			end
+		elseif mode == "Type" and aType ~= bType then
+			return aType < bType
+		end
+		if a.Name ~= b.Name then
+			return a.Name < b.Name
+		end
+		return (a.Amount or 0) > (b.Amount or 0)
+	end)
+	return copy
+end
+
+local function slotGridRows(slots, selectedName)
+	local rows = {}
+	for _, slot in ipairs(slots) do
+		local kind, color = dangerOf(slot.Name)
+		local item = GameData and GameData.getItem and GameData.getItem(slot.Name)
+		local icon = item and item.Image or ""
+		local assetId = type(icon) == "string" and string.match(icon, "id=(%d+)") or nil
+		if assetId then
+			icon = "rbxassetid://" .. assetId
+		end
+		table.insert(rows, {
+			Name = slot.Name,
+			Icon = icon,
+			Danger = color,
+			Kind = kind,
+			Count = slot.Amount,
+			Data = slot,
+			Selected = selectedName == slot.Name,
+		})
+	end
+	return rows
+end
+
+local inventoryPreview, inventoryDetail, refreshInventoryTab
+
+local function selectInventorySlot(slot, source)
+	if slot == nil then
+		return
+	end
+	selectedInvName = slot.Name
+	inventoryPreview:SetModel(GameData and GameData.itemModel and GameData.itemModel(slot.Name) or nil)
+	inventoryPreview:SetLabel((source or "inventory") .. " · " .. slot.Name)
+	local item = GameData and GameData.getItem and GameData.getItem(slot.Name)
+	local rows = {
+		{ Left = "Item", Right = slot.Name },
+		{ Left = "Amount", Right = tostring(slot.Amount or 1) },
+		{ Left = "Type", Right = (item and item.Type) or "-" },
+		{ Left = "Slot", Right = tostring(slot.Slot or "-") },
+	}
+	inventoryDetail.SetRows(rows)
+end
+
+inventoryTab:AddLabel({
+	Name = "InventoryHeader",
+	Bold = true,
+	Text = "Sort carried inventory and opened storage (client view)",
+})
+
+local inventoryGrid = inventoryTab:AddSlotGrid({
+	Title = "My inventory (sorted)",
+	Columns = 6,
+	Cell = 50,
+	OnClick = function(slot)
+		selectInventorySlot(slot and slot.Data, "inventory")
+	end,
+})
+local inventorySummary = inventoryTab:AddLabel({ Name = "InventorySummary", Muted = true, Text = "Slots: 0" })
+inventoryTab:AddAccordion({
+	Name = "Inventory sort",
+	Options = INVENTORY_SORTS,
+	Default = "Name A-Z",
+	Callback = function(value)
+		invSort = value
+		refreshInventoryTab()
+	end,
+})
+inventoryTab:AddButton({
+	Name = "Refresh inventory",
+	Callback = function()
+		refreshInventoryTab()
+	end,
+})
+
+local storageList = inventoryTab:AddList({
+	Title = "Opened storages (click)",
+	MaxRows = 6,
+	OnClick = function(row)
+		if row and row.Data then
+			selectedStorage = row.Data
+			selectedInvName = nil
+			refreshInventoryTab()
+		end
+	end,
+})
+local storageGrid = inventoryTab:AddSlotGrid({
+	Title = "Storage slots (sorted)",
+	Columns = 6,
+	Cell = 50,
+	OnClick = function(slot)
+		selectInventorySlot(slot and slot.Data, "storage")
+	end,
+})
+local storageSummary = inventoryTab:AddLabel({ Name = "StorageSummary", Muted = true, Text = "Storage: none" })
+inventoryTab:AddAccordion({
+	Name = "Storage sort",
+	Options = INVENTORY_SORTS,
+	Default = "Name A-Z",
+	Callback = function(value)
+		storageSort = value
+		refreshInventoryTab()
+	end,
+})
+inventoryTab:AddButton({
+	Name = "Refresh storage",
+	Callback = function()
+		refreshInventoryTab()
+	end,
+})
+
+inventoryPreview = inventoryTab:AddModelView({ Title = "Item model", Size = 160 })
+inventoryDetail = inventoryTab:AddList({ Title = "Item info", MaxRows = 8 })
+
+refreshInventoryTab = function()
+	if GameData == nil or GameData.inventory == nil then
+		inventorySummary.Set("gamedata.lua missing")
+		return
+	end
+	local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+	local inventory = GameData.inventory(playerGui)
+	local slots = sortSlotList(inventory.Slots or {}, invSort)
+	local gridRows = slotGridRows(slots, selectedInvName)
+	inventoryGrid.SetSlots(gridRows)
+	local gridFrame = inventoryGrid.Object and inventoryGrid.Object:FindFirstChild("Grid")
+	if gridFrame then
+		for _, c in ipairs(gridFrame:GetChildren()) do
+		end
+	end
+	local total = 0
+	for _, slot in ipairs(slots) do
+		total += slot.Amount or 0
+	end
+	inventorySummary.Set(("Slots: %d · Items: %d · sort: %s"):format(#slots, total, invSort))
+
+	local views = GameData.storageViews and GameData.storageViews(playerGui) or {}
+	local storageRows = {}
+	for _, view in ipairs(views) do
+		table.insert(storageRows, {
+			Left = tostring(view.Key),
+			Right = #view.Slots .. " slots",
+			Data = view,
+			RightColor = selectedStorage and selectedStorage.Key == view.Key and ESP_COLORS.ally or nil,
+		})
+	end
+	if #storageRows == 0 then
+		table.insert(storageRows, { Left = "no opened storage", Right = "open a box first" })
+	end
+	storageList.SetRows(storageRows)
+
+	if selectedStorage ~= nil then
+		local found = nil
+		for _, view in ipairs(views) do
+			if view.Key == selectedStorage.Key then
+				found = view
+			end
+		end
+		selectedStorage = found
+	end
+
+	if selectedStorage then
+		local sorted = sortSlotList(selectedStorage.Slots, storageSort)
+		storageGrid.SetSlots(slotGridRows(sorted, selectedInvName))
+		storageSummary.Set(("Storage %s · %d slots · sort: %s"):format(selectedStorage.Key, #sorted, storageSort))
+	else
+		storageGrid.SetSlots({})
+		storageSummary.Set("Storage: none")
+	end
+end
+
+inventoryTab:AddLabel({
+	Name = "InventoryNote",
+	Muted = true,
+	Text = "sort เป็นมุมมอง client (ไม่ยิง remote) — inventory/storage จริงยังเป็น server-side",
+})
+
+refreshInventoryTab()
+
 -- Resources tab --------------------------------------------------------------
 local resourceFilterOptions = { "All" }
 for _, name in ipairs(RESOURCE_NAMES) do
@@ -3531,6 +3751,7 @@ end
 refreshRaidLootTab()
 
 -- Data tab --------------------------------------------------------------------
+do
 -- Raid calculator + item / recipe / research / loot database. Everything is
 -- read from ReplicatedStorage.ItemData and LootSettings through gamedata.lua;
 -- only the structure HP table is mirrored from ReplicatedStorage.Structures.
@@ -3998,6 +4219,7 @@ loadGameData = function()
 	pcall(refreshLoot)
 end
 
+end
 -- Utility --------------------------------------------------------------------
 utility:AddToggle({
 	Name = "Performance pack (fog / particles)",
@@ -4435,6 +4657,8 @@ track(RunService.Heartbeat:Connect(function(dt)
 		local activeName = window and window.ActiveTab and window.ActiveTab.Name or nil
 		if activeName == "Items" then
 			refreshItemsTab()
+		elseif activeName == "Inventory" then
+			refreshInventoryTab()
 		elseif activeName == "Resources" then
 			resourceList.SetRows(resourceSummaryRows())
 			resourceNodeList.SetRows(resourceNodeRows())
