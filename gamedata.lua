@@ -593,8 +593,89 @@ function GameData.turretState(instance)
 	return type(state) == "string" and state or "Off"
 end
 
-function GameData.heliInfo()
-	local replicated = service("ReplicatedStorage")
+-- What the client can actually know about another player's items:
+--   * equipped tool  (ServerSettings.ReplicatingTool, or a Tool in the character)
+--   * crafting queue (Player.CraftingQueue.Items: StringValue + Amount/Time)
+--   * researched     (Player.Blueprints)
+--   * owned skins    (Player.Skins weapon folders)
+-- The carried inventory itself is NOT replicated by this game, so this is the
+-- honest cut of "what they have".
+function GameData.playerLoadout(player)
+	local out = {
+		Equipped = nil,
+		EquippedTool = nil,
+		Crafting = {},
+		Blueprints = {},
+		Skins = {},
+		Using = nil,
+	}
+	if player == nil then
+		return out
+	end
+
+	local settings = player:FindFirstChild("ServerSettings")
+	local replicating = settings and settings:FindFirstChild("ReplicatingTool")
+	if replicating and replicating:IsA("ObjectValue") then
+		local tool = replicating.Value
+		if tool ~= nil then
+			out.Equipped = tool.Name
+			out.EquippedTool = tool
+		end
+	end
+	if out.Equipped == nil and player.Character ~= nil then
+		local tool = player.Character:FindFirstChildOfClass("Tool")
+		if tool ~= nil then
+			out.Equipped = tool.Name
+			out.EquippedTool = tool
+		end
+	end
+
+	local queue = player:FindFirstChild("CraftingQueue")
+	local items = queue and queue:FindFirstChild("Items")
+	if items then
+		for _, child in ipairs(items:GetChildren()) do
+			local itemName = nil
+			if child:IsA("ValueBase") and type(child.Value) == "string" then
+				itemName = child.Value
+			elseif child:FindFirstChild("ItemName") then
+				itemName = tostring(child.ItemName.Value)
+			end
+			if itemName ~= nil and itemName ~= "" then
+				local amount = child:FindFirstChild("Amount")
+				local text = itemName
+				if amount and type(amount.Value) == "number" then
+					text = text .. " x" .. math.floor(amount.Value)
+				end
+				table.insert(out.Crafting, text)
+			end
+		end
+	end
+
+	local blueprints = player:FindFirstChild("Blueprints")
+	if blueprints then
+		for _, child in ipairs(blueprints:GetChildren()) do
+			table.insert(out.Blueprints, child.Name)
+		end
+		table.sort(out.Blueprints)
+	end
+
+	local skins = player:FindFirstChild("Skins")
+	if skins then
+		for _, child in ipairs(skins:GetChildren()) do
+			table.insert(out.Skins, child.Name)
+		end
+		table.sort(out.Skins)
+	end
+
+	local using = player:FindFirstChild("Using")
+	if using and using:IsA("ValueBase") then
+		out.Using = tostring(using.Value)
+	end
+
+	return out
+end
+
+function GameData.heliInfo()	local replicated = service("ReplicatedStorage")
 	local heli = replicated and replicated:FindFirstChild("PatrolHeli")
 	if heli == nil then
 		return nil

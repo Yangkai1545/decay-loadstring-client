@@ -160,6 +160,7 @@ function Color3.fromHex(hex)
 end
 
 CFrame = {}
+function CFrame.lookAt(position, lookAt) return CFrame.new(position, lookAt) end
 function CFrame.new(position, lookAt)
 	local look = Vector3.new(0, 0, -1)
 	if lookAt ~= nil then
@@ -225,6 +226,9 @@ local ClassParents = {
 	UIGradient = "UIComponent",
 	TextBox = "GuiObject",
 	CanvasGroup = "GuiObject",
+	ViewportFrame = "GuiObject",
+	WorldModel = "Instance",
+	Tool = "Model",
 	Model = "PVInstance",
 	Part = "BasePart",
 	MeshPart = "BasePart",
@@ -360,6 +364,24 @@ end
 
 function instanceMethods:GetPivot()
 	return CFrame.new(self._pivotPosition or Vector3.new(0, 0, 0))
+end
+
+function instanceMethods:Clone()
+	local copy = Instance.new(self.ClassName)
+	copy.Name = self.Name
+	for key, value in pairs(self._props) do
+		if key ~= "Parent" then
+			copy._props[key] = value
+		end
+	end
+	for key, value in pairs(self._attrs) do
+		copy._attrs[key] = value
+	end
+	for _, child in ipairs(self._children) do
+		local childCopy = child:Clone()
+		childCopy.Parent = copy
+	end
+	return copy
 end
 
 function instanceMethods:__signal(name)
@@ -682,6 +704,22 @@ local LootSettings = {
 }
 moduleScript("LootSettings", LootSettings)
 
+-- replication tool models (what the server uses for third-person held items) --
+local Replication = Instance.new("Folder")
+Replication.Name = "Replication"
+Replication.Parent = ReplicatedStorage
+local replicationTools = Instance.new("Folder")
+replicationTools.Name = "Tools"
+replicationTools.Parent = Replication
+local c4Model = Instance.new("Tool")
+c4Model.Name = "C4"
+local c4Part = Instance.new("Part")
+c4Part.Name = "Main"
+c4Part.Size = Vector3.new(1, 1, 1)
+c4Part.Position = Vector3.new(0, 0, 0)
+c4Part.Parent = c4Model
+c4Model.Parent = replicationTools
+
 -- workspace --------------------------------------------------------------------
 local Workspace = Instance.new("Folder")
 Workspace.Name = "Workspace"
@@ -712,6 +750,7 @@ local function makeCharacter(name, position)
 	local humanoid = Instance.new("Humanoid")
 	humanoid.Health = 100
 	humanoid.Parent = model
+	model.Parent = Workspace
 	return model
 end
 
@@ -770,25 +809,73 @@ end
 local LocalPlayer = makePlayer("Tester", 555, Vector3.new(0, 0, 0))
 local Enemy = makePlayer("Enemy", 777, Vector3.new(50, 0, 50))
 
+-- Enemy loadout: equipped C4, crafting Dynamite x3, MP5 skin, blueprints ------
+local enemySettings = Instance.new("Folder")
+enemySettings.Name = "ServerSettings"
+enemySettings.Parent = Enemy
+local replicatingTool = Instance.new("ObjectValue")
+replicatingTool.Name = "ReplicatingTool"
+replicatingTool.Value = c4Model
+replicatingTool.Parent = enemySettings
+
+local enemyQueue = Instance.new("Folder")
+enemyQueue.Name = "CraftingQueue"
+enemyQueue.Parent = Enemy
+local enemyQueueItems = Instance.new("Folder")
+enemyQueueItems.Name = "Items"
+enemyQueueItems.Parent = enemyQueue
+local crafting = Instance.new("StringValue")
+crafting.Name = "1"
+crafting.Value = "Dynamite"
+crafting.Parent = enemyQueueItems
+local craftingAmount = Instance.new("NumberValue")
+craftingAmount.Name = "Amount"
+craftingAmount.Value = 3
+craftingAmount.Parent = crafting
+
+local enemySkins = Instance.new("Folder")
+enemySkins.Name = "Skins"
+enemySkins.Parent = Enemy
+local mp5Skin = Instance.new("Folder")
+mp5Skin.Name = "MP5"
+mp5Skin.Parent = enemySkins
+
 local Players = Instance.new("Folder")
 Players.Name = "Players"
 Players.LocalPlayer = LocalPlayer
 Players.PlayerAdded = newSignal()
 Players.PlayerRemoving = newSignal()
+
+local playerList = { LocalPlayer, Enemy }
+for _, player in ipairs(playerList) do
+	player.Parent = Players
+end
+
 function Players:GetPlayers()
-	return { LocalPlayer, Enemy }
+	local out = {}
+	for index, player in ipairs(playerList) do
+		out[index] = player
+	end
+	return out
 end
 function Players:GetPlayerByUserId(userId)
-	if userId == 555 then
-		return LocalPlayer
-	end
-	if userId == 777 then
-		return Enemy
+	for _, player in ipairs(playerList) do
+		if player.UserId == userId then
+			return player
+		end
 	end
 	return nil
 end
 function Players:GetNameFromUserIdAsync(userId)
 	return "user" .. tostring(userId)
+end
+
+local function addMockPlayer(name, userId, position)
+	local player = makePlayer(name, userId, position)
+	player.Parent = Players
+	table.insert(playerList, player)
+	Players.PlayerAdded:Fire(player)
+	return player
 end
 
 local Lighting = Instance.new("Lighting")

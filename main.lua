@@ -100,6 +100,7 @@ local state = {
 	sleeperESP = false,
 	bodyESP = false,
 	lootESP = false,
+	heldItemESP = false,
 	fullbright = false,
 	showDistance = true,
 	showHealth = true,
@@ -119,6 +120,7 @@ local state = {
 	survivalHUD = false,
 	trackers = false,
 	baseScan = {},
+	playerItems = false,
 	-- world
 	structureESP = false,
 	resourceESP = false,
@@ -203,7 +205,7 @@ end
 local playerBills = {}
 local playerHighlights = {}
 
-local function removePlayerEsp(player)
+local function removePlayerBill(player)
 	local bill = playerBills[player]
 	if bill and bill.gui then
 		pcall(function()
@@ -211,7 +213,9 @@ local function removePlayerEsp(player)
 		end)
 	end
 	playerBills[player] = nil
+end
 
+local function removePlayerHighlight(player)
 	local highlight = playerHighlights[player]
 	if highlight then
 		pcall(function()
@@ -219,6 +223,11 @@ local function removePlayerEsp(player)
 		end)
 	end
 	playerHighlights[player] = nil
+end
+
+local function removePlayerEsp(player)
+	removePlayerBill(player)
+	removePlayerHighlight(player)
 end
 
 local function buildPlayerEsp(player)
@@ -301,6 +310,47 @@ local function clearPlayerEsp()
 	end
 	for player in pairs(playerHighlights) do
 		removePlayerEsp(player)
+	end
+end
+
+-- Keep every player's ESP in sync, independent of one-shot events. This is what
+-- fixes players who join, respawn, or stream in later (Head appears after the
+-- CharacterAdded handler already ran once).
+local function reconcilePlayerEsp()
+	for player in pairs(playerBills) do
+		if player.Parent == nil then
+			removePlayerEsp(player)
+		end
+	end
+	for player in pairs(playerHighlights) do
+		if player.Parent == nil then
+			removePlayerEsp(player)
+		end
+	end
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer then
+			local alive, character = isAlive(player)
+			local head = character and character:FindFirstChild("Head")
+
+			if state.playerESP and alive and head then
+				local entry = playerBills[player]
+				if entry == nil or entry.gui == nil or entry.gui.Parent == nil or entry.gui.Adornee ~= head then
+					buildPlayerEsp(player)
+				end
+			elseif playerBills[player] then
+				removePlayerBill(player)
+			end
+
+			if state.highlight and alive and character then
+				local highlight = playerHighlights[player]
+				if highlight == nil or highlight.Parent == nil or highlight.Adornee ~= character then
+					buildPlayerEsp(player)
+				end
+			elseif playerHighlights[player] then
+				removePlayerHighlight(player)
+			end
+		end
 	end
 end
 
@@ -616,6 +666,290 @@ local function numberFolder(parent, name)
 		end
 	end
 	return values
+end
+
+-- held item model ESP ---------------------------------------------------------
+-- ReplicatedStorage.Replication.Tools (and SkinTemplates) hold the models the
+-- server uses for third-person tools: AWP, MP5, C4, Dynamite, ... The equipped
+-- object is pointed to by Player.ServerSettings.ReplicatingTool.
+local heldModels = {}
+
+local function equippedTool(player)
+	local settings = player:FindFirstChild("ServerSettings")
+	local replicating = settings and settings:FindFirstChild("ReplicatingTool")
+	if replicating and replicating:IsA("ObjectValue") then
+		local tool = replicating.Value
+		if tool ~= nil and (tool:IsA("Tool") or tool:IsA("Model")) then
+			return tool
+		end
+	end
+	local character = player.Character
+	if character then
+		local tool = character:FindFirstChildOfClass("Tool")
+		if tool then
+			return tool
+		end
+	end
+	return nil
+end
+
+local function clearHeldModel(player)
+	local entry = heldModels[player]
+	if entry then
+		if entry.billboard then
+			pcall(function()
+				entry.billboard:Destroy()
+			end)
+		end
+		heldModels[player] = nil
+	end
+end
+
+local function clearAllHeldModels()
+	for player in pairs(heldModels) do
+		clearHeldModel(player)
+	end
+end
+
+local function buildHeldModel(player, tool)
+	clearHeldModel(player)
+	if not state.heldItemESP or tool == nil then
+		return
+	end
+
+	local alive, character = isAlive(player)
+	local head = character and character:FindFirstChild("Head")
+	if not alive or head == nil then
+		return
+	end
+
+	local ok, sourceClone = pcall(function()
+		return tool:Clone()
+	end)
+	if not ok or sourceClone == nil then
+		return
+	end
+
+	local clone = Instance.new("Model")
+	clone.Name = tostring(tool.Name)
+	local found = false
+	for _, descendant in ipairs(sourceClone:GetDescendants()) do
+		if descendant:IsA("BasePart") then
+			descendant.Anchored = true
+			descendant.CanCollide = false
+			descendant.Parent = clone
+			found = true
+		elseif descendant:IsA("Script") or descendant:IsA("LocalScript") or descendant:IsA("ModuleScript") then
+			descendant:Destroy()
+		elseif descendant:IsA("Sound") or descendant:IsA("PointLight") or descendant:IsA("SpotLight") or descendant:IsA("SurfaceLight") then
+			descendant:Destroy()
+		end
+	end
+	sourceClone:Destroy()
+	if not found then
+		return
+	end
+
+	local minX, minY, minZ = math.huge, math.huge, math.huge
+	local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+	for _, part in ipairs(clone:GetDescendants()) do
+		if part:IsA("BasePart") then
+			local position, partSize = part.Position, part.Size
+			minX = math.min(minX, position.X - partSize.X / 2)
+			minY = math.min(minY, position.Y - partSize.Y / 2)
+			minZ = math.min(minZ, position.Z - partSize.Z / 2)
+			maxX = math.max(maxX, position.X + partSize.X / 2)
+			maxY = math.max(maxY, position.Y + partSize.Y / 2)
+			maxZ = math.max(maxZ, position.Z + partSize.Z / 2)
+		end
+	end
+
+	local bill = Instance.new("BillboardGui")
+	bill.Name = "decay_held"
+	bill.AlwaysOnTop = true
+	bill.Size = UDim2.fromOffset(120, 136)
+	bill.StudsOffset = Vector3.new(0, 3.1, 0)
+	bill.MaxDistance = 1200
+	bill.LightInfluence = 0
+	bill.Adornee = head
+	bill.ResetOnSpawn = false
+
+	local viewport = Instance.new("ViewportFrame")
+	viewport.Name = "Model"
+	viewport.Size = UDim2.fromOffset(120, 108)
+	viewport.BackgroundTransparency = 1
+	viewport.Ambient = Color3.fromRGB(200, 200, 200)
+	viewport.LightDirection = Vector3.new(-0.4, -1, -0.3)
+	viewport.Parent = bill
+
+	local world = Instance.new("WorldModel")
+	world.Parent = viewport
+	local camera = Instance.new("Camera")
+	camera.Name = "PreviewCamera"
+	camera.Parent = viewport
+	viewport.CurrentCamera = camera
+
+	clone.Parent = world
+	local center = Vector3.new((minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2)
+	local extent = math.max(maxX - minX, maxY - minY, maxZ - minZ)
+	local distance = math.max(extent * 1.6, 3)
+	camera.CFrame = CFrame.lookAt(center + Vector3.new(distance * 0.6, distance * 0.45, distance * 0.85), center)
+
+	local label = Instance.new("TextLabel")
+	label.BackgroundTransparency = 1
+	label.Position = UDim2.fromOffset(0, 108)
+	label.Size = UDim2.new(1, 0, 0, 22)
+	label.Font = Enum.Font.BuilderSansMedium
+	label.TextSize = 11
+	label.TextColor3 = ESP_COLORS.loot
+	label.TextTruncate = Enum.TextTruncate.AtEnd
+	label.Text = tostring(tool.Name)
+	label.Parent = bill
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.new(0, 0, 0)
+	stroke.Thickness = 1
+	stroke.Transparency = 0.3
+	stroke.Parent = label
+
+	bill.Parent = head
+	heldModels[player] = { billboard = bill, tool = tool, head = head }
+end
+
+local function reconcileHeldModels()
+	if not state.heldItemESP then
+		clearAllHeldModels()
+		return
+	end
+
+	for player in pairs(heldModels) do
+		if player.Parent == nil then
+			clearHeldModel(player)
+		end
+	end
+
+	local origin = localPosition()
+	local candidates = {}
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer then
+			local alive, character = isAlive(player)
+			local head = character and character:FindFirstChild("Head")
+			local tool = equippedTool(player)
+			if alive and head and tool then
+				local distance = math.huge
+				local root = character:FindFirstChild("HumanoidRootPart")
+				if origin and root then
+					distance = (root.Position - origin).Magnitude
+				end
+				table.insert(candidates, { Player = player, Tool = tool, Head = head, Distance = distance })
+			end
+		end
+	end
+	table.sort(candidates, function(a, b)
+		return a.Distance < b.Distance
+	end)
+
+	local keep = {}
+	for index = 1, math.min(#candidates, 10) do
+		local entry = candidates[index]
+		keep[entry.Player] = true
+		local current = heldModels[entry.Player]
+		if
+			current == nil
+			or current.tool ~= entry.Tool
+			or current.head ~= entry.Head
+			or current.billboard.Parent == nil
+		then
+			buildHeldModel(entry.Player, entry.Tool)
+		end
+	end
+
+	for player in pairs(heldModels) do
+		if not keep[player] then
+			clearHeldModel(player)
+		end
+	end
+end
+
+-- player item intel -----------------------------------------------------------
+local function playerLoadout(player)
+	if GameData and GameData.playerLoadout then
+		local ok, result = pcall(GameData.playerLoadout, player)
+		if ok then
+			return result
+		end
+	end
+	return nil
+end
+
+local function playerItemsRows()
+	local rows = {}
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer then
+			local loadout = playerLoadout(player)
+			local right = "no data"
+			local color = nil
+			if loadout ~= nil then
+				right = loadout.Equipped or "no item"
+				if loadout.Equipped ~= nil then
+					color = ESP_COLORS.loot
+				end
+				if #loadout.Crafting > 0 then
+					right ..= " · craft " .. #loadout.Crafting
+				end
+				if #loadout.Blueprints > 0 then
+					right ..= " · " .. #loadout.Blueprints .. "bp"
+				end
+			end
+			table.insert(rows, {
+				Left = player.Name,
+				Right = right,
+				RightColor = color,
+				Data = player,
+			})
+		end
+	end
+	table.sort(rows, function(a, b)
+		return a.Left < b.Left
+	end)
+	if #rows == 0 then
+		table.insert(rows, { Left = "no other players", Right = "-" })
+	end
+	return rows
+end
+
+local function loadoutDetailRows(loadout)
+	local rows = {}
+	if loadout == nil then
+		table.insert(rows, { Left = "gamedata.lua missing", Right = "-" })
+		return rows
+	end
+	table.insert(rows, {
+		Left = "Equipped",
+		Right = loadout.Equipped or "none",
+		RightColor = loadout.Equipped and ESP_COLORS.loot or nil,
+	})
+	table.insert(rows, { Left = "Using", Right = loadout.Using or "-" })
+	if #loadout.Crafting > 0 then
+		table.insert(rows, { Left = "Crafting", Right = table.concat(loadout.Crafting, ", ") })
+	else
+		table.insert(rows, { Left = "Crafting", Right = "-" })
+	end
+	table.insert(rows, {
+		Left = "Researched",
+		Right = #loadout.Blueprints > 0 and (#loadout.Blueprints .. " items") or "-",
+	})
+	for index = 1, math.min(#loadout.Blueprints, 6) do
+		table.insert(rows, { Left = "• " .. loadout.Blueprints[index], Right = "" })
+	end
+	table.insert(rows, {
+		Left = "Skins",
+		Right = #loadout.Skins > 0 and (#loadout.Skins .. " weapons") or "-",
+	})
+	for index = 1, math.min(#loadout.Skins, 4) do
+		table.insert(rows, { Left = "• " .. loadout.Skins[index], Right = "" })
+	end
+	return rows
 end
 
 local function anchorsOf(instance)
@@ -1319,7 +1653,7 @@ visuals:AddToggle({
 			refreshAllPlayers()
 		else
 			for player in pairs(playerBills) do
-				removePlayerEsp(player)
+				removePlayerBill(player)
 			end
 		end
 	end,
@@ -1334,13 +1668,7 @@ visuals:AddToggle({
 			refreshAllPlayers()
 		else
 			for player in pairs(playerHighlights) do
-				local highlight = playerHighlights[player]
-				if highlight then
-					pcall(function()
-						highlight:Destroy()
-					end)
-				end
-				playerHighlights[player] = nil
+				removePlayerHighlight(player)
 			end
 		end
 	end,
@@ -1398,6 +1726,15 @@ visuals:AddToggle({
 		else
 			clearObjectEsp()
 		end
+	end,
+})
+
+visuals:AddToggle({
+	Name = "Held item model (world)",
+	Default = false,
+	Callback = function(value)
+		state.heldItemESP = value
+		reconcileHeldModels()
 	end,
 })
 
@@ -1570,6 +1907,47 @@ intel:AddButton({
 	Callback = function()
 		baseList.SetRows(baseRows())
 	end,
+})
+
+local itemPreview = intel:AddModelView({ Title = "Player item model", Size = 170 })
+local itemDetail = intel:AddList({ Title = "Item intel", MaxRows = 12 })
+local itemList
+local function selectPlayerItem(row)
+	local player = row and row.Data
+	if player == nil then
+		return
+	end
+	local loadout = playerLoadout(player)
+	local tool = loadout and loadout.EquippedTool or equippedTool(player)
+	itemPreview:SetModel(tool)
+	local labelText = player.Name .. " · " .. ((loadout and loadout.Equipped) or "no held item")
+	itemPreview:SetLabel(labelText)
+	itemDetail.SetRows(loadoutDetailRows(loadout))
+end
+itemList = intel:AddList({ Title = "Player items (click a row)", MaxRows = 12, OnClick = selectPlayerItem })
+intel:AddToggle({
+	Name = "Player items (equipped / crafting / research)",
+	Callback = function(value)
+		state.playerItems = value
+		if value then
+			itemList.SetRows(playerItemsRows())
+		else
+			itemList.SetRows({})
+			itemDetail.SetRows({})
+			itemPreview:Clear()
+		end
+	end,
+})
+intel:AddButton({
+	Name = "Refresh player items",
+	Callback = function()
+		itemList.SetRows(playerItemsRows())
+	end,
+})
+intel:AddLabel({
+	Name = "ItemIntelNote",
+	Muted = true,
+	Text = "inventory เต็มไม่ถูก replicate — แสดง equipped + crafting + research",
 })
 
 -- World ----------------------------------------------------------------------
@@ -2404,6 +2782,7 @@ local function Unload()
 	pcall(function()
 		clearWorldEsp(nil)
 	end)
+	pcall(clearAllHeldModels)
 	if state.perf then
 		pcall(setPerformance, false)
 	end
@@ -2446,18 +2825,23 @@ if genv then
 end
 
 -- runtime loops --------------------------------------------------------------
+-- CharacterAdded / PlayerAdded are only hints now; reconcilePlayerEsp +
+-- reconcileHeldModels run on a timer and fix joins, respawns and streaming.
 track(Players.PlayerAdded:Connect(function(player)
 	track(player.CharacterAdded:Connect(function()
-		task.wait(1)
-		buildPlayerEsp(player)
+		task.delay(0.6, reconcilePlayerEsp)
+		task.delay(0.6, reconcileHeldModels)
 	end))
 	if state.playerESP or state.highlight then
 		task.defer(buildPlayerEsp, player)
 	end
+	task.delay(0.6, reconcilePlayerEsp)
+	task.delay(0.6, reconcileHeldModels)
 end))
 
 track(Players.PlayerRemoving:Connect(function(player)
 	removePlayerEsp(player)
+	clearHeldModel(player)
 	for instance, entry in pairs(objectBills) do
 		if entry.gui and entry.gui.Parent == nil then
 			objectBills[instance] = nil
@@ -2468,8 +2852,8 @@ end))
 for _, player in ipairs(Players:GetPlayers()) do
 	if player ~= LocalPlayer then
 		track(player.CharacterAdded:Connect(function()
-			task.wait(1)
-			buildPlayerEsp(player)
+			task.delay(0.6, reconcilePlayerEsp)
+			task.delay(0.6, reconcileHeldModels)
 		end))
 	end
 end
@@ -2481,6 +2865,8 @@ local hudAccumulator = 0
 local worldAccumulator = 0
 local overlayAccumulator = 0
 local feedAccumulator = 0
+local espAccumulator = 0
+local heldAccumulator = 0
 local fpsSmooth = 60
 
 track(RunService.Heartbeat:Connect(function(dt)
@@ -2564,6 +2950,20 @@ track(RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
+	-- player ESP reconcile ~1.5 Hz (join / respawn / stream-in recovery)
+	espAccumulator = espAccumulator + dt
+	if espAccumulator >= 1.5 then
+		espAccumulator = 0
+		reconcilePlayerEsp()
+	end
+
+	-- held item models ~0.5 Hz (tool swap / respawn / stream-in recovery)
+	heldAccumulator = heldAccumulator + dt
+	if heldAccumulator >= 2 then
+		heldAccumulator = 0
+		reconcileHeldModels()
+	end
+
 	-- intel HUDs ~2 Hz
 	hudAccumulator = hudAccumulator + dt
 	if hudAccumulator >= 0.5 then
@@ -2589,8 +2989,7 @@ track(RunService.Heartbeat:Connect(function(dt)
 		local deployables = deployablesRoot()
 		local structures = structuresRoot()
 
-		if state.structureESP and (deployables or structures) then
-			buildWorldEsp(
+		if state.structureESP and (deployables or structures) then			buildWorldEsp(
 				"structure",
 				STRUCTURE_NAMES,
 				{ deployables, structures },
@@ -2646,6 +3045,10 @@ track(RunService.Heartbeat:Connect(function(dt)
 
 		if state.vehicleESP then
 			buildWorldEsp("vehicle", { "Boat" }, { workspace }, ESP_COLORS.ally, 10, nil)
+		end
+
+		if state.playerItems then
+			itemList.SetRows(playerItemsRows())
 		end
 	end
 

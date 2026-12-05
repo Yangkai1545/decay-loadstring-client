@@ -1741,4 +1741,159 @@ function Tab:AddRadar(opts)
 	}
 end
 
+-- A square 3D model preview (ViewportFrame + WorldModel). SetModel(source)
+-- clones any Tool/Model into the frame and frames it with a camera.
+function Tab:AddModelView(opts)
+	opts = opts or {}
+	local scope = self.Scope
+	local size = opts.Size or 170
+	local shell = self:_card(size + 38, nil)
+	self:_register(shell.Card, opts.Title or "Model")
+
+	addText(scope, shell.Card, {
+		Name = "Header",
+		Text = opts.Title or "Model",
+		Font = FONT_MEDIUM,
+		TextSize = 13,
+		Position = UDim2.fromOffset(16, 0),
+		Size = UDim2.new(1, -130, 0, 36),
+	})
+
+	local modelLabel = addText(scope, shell.Card, {
+		Name = "ModelLabel",
+		Text = opts.Text or "no held item",
+		Font = FONT_MONO,
+		TextSize = 11,
+		TextColor3 = THEME.TextMuted,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Position = UDim2.new(1, -16, 0, 0),
+		Size = UDim2.fromOffset(140, 36),
+	})
+
+	local frame = scope:New("ViewportFrame")({
+		Name = "Viewport",
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 38),
+		Size = UDim2.fromOffset(size, size),
+		BackgroundColor3 = THEME.InputBg,
+		BorderSizePixel = 0,
+		Ambient = Color3.fromRGB(200, 200, 200),
+		LightDirection = Vector3.new(-0.4, -1, -0.3),
+		Parent = shell.Card,
+		[scope.Children] = {
+			scope:New("UICorner")({ CornerRadius = UDim.new(0, 10) }),
+			scope:New("UIStroke")({
+				Color = THEME.StrokeColor,
+				Transparency = 0.9,
+				Thickness = 1,
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+			}),
+		},
+	})
+
+	local world = scope:New("WorldModel")({ Name = "World", Parent = frame })
+	local camera = scope:New("Camera")({ Name = "PreviewCamera", Parent = frame })
+	frame.CurrentCamera = camera
+
+	local empty = addText(scope, shell.Card, {
+		Name = "Empty",
+		Text = "no held item",
+		TextSize = 12,
+		TextColor3 = THEME.TextMuted,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		Position = UDim2.new(0.5, 0, 0, 38),
+		AnchorPoint = Vector2.new(0.5, 0),
+		Size = UDim2.fromOffset(size, size),
+	})
+
+	local function clearModel()
+		for _, child in ipairs(world:GetChildren()) do
+			pcall(function()
+				child:Destroy()
+			end)
+		end
+	end
+
+	local function setModel(source)
+		clearModel()
+		if source == nil then
+			empty.Visible = true
+			modelLabel.Text = "no held item"
+			return false
+		end
+		local ok, sourceClone = pcall(function()
+			return source:Clone()
+		end)
+		if not ok or sourceClone == nil then
+			empty.Visible = true
+			modelLabel.Text = "model unavailable"
+			return false
+		end
+
+		-- Tools are not guaranteed to render inside a WorldModel, so keep only
+		-- their anchored base parts in a plain Model (positions are preserved).
+		local clone = Instance.new("Model")
+		clone.Name = tostring(source.Name)
+		local found = false
+		for _, descendant in ipairs(sourceClone:GetDescendants()) do
+			if descendant:IsA("BasePart") then
+				descendant.Anchored = true
+				descendant.CanCollide = false
+				descendant.Parent = clone
+				found = true
+			elseif descendant:IsA("Script") or descendant:IsA("LocalScript") or descendant:IsA("ModuleScript") then
+				descendant:Destroy()
+			elseif descendant:IsA("Sound") or descendant:IsA("PointLight") or descendant:IsA("SpotLight") or descendant:IsA("SurfaceLight") then
+				descendant:Destroy()
+			end
+		end
+		sourceClone:Destroy()
+		if not found then
+			empty.Visible = true
+			modelLabel.Text = "model empty"
+			return false
+		end
+
+		local minX, minY, minZ = math.huge, math.huge, math.huge
+		local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+		for _, part in ipairs(clone:GetDescendants()) do
+			if part:IsA("BasePart") then
+				local position, partSize = part.Position, part.Size
+				minX = math.min(minX, position.X - partSize.X / 2)
+				minY = math.min(minY, position.Y - partSize.Y / 2)
+				minZ = math.min(minZ, position.Z - partSize.Z / 2)
+				maxX = math.max(maxX, position.X + partSize.X / 2)
+				maxY = math.max(maxY, position.Y + partSize.Y / 2)
+				maxZ = math.max(maxZ, position.Z + partSize.Z / 2)
+			end
+		end
+
+		clone.Parent = world
+		local center = Vector3.new((minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2)
+		local extent = math.max(maxX - minX, maxY - minY, maxZ - minZ)
+		local distance = math.max(extent * 1.6, 3)
+		camera.CFrame = CFrame.lookAt(
+			center + Vector3.new(distance * 0.65, distance * 0.45, distance * 0.85),
+			center
+		)
+		empty.Visible = false
+		modelLabel.Text = tostring(source.Name)
+		return true
+	end
+
+	return {
+		Object = shell.Card,
+		SetModel = function(_, source)
+			return setModel(source)
+		end,
+		SetLabel = function(_, text)
+			modelLabel.Text = tostring(text)
+		end,
+		Clear = function()
+			setModel(nil)
+		end,
+	}
+end
+
 return Library

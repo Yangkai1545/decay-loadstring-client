@@ -46,6 +46,26 @@ local function findLabelStarting(prefix)
 	return found
 end
 
+local function findIn(root, predicate)
+	local found = nil
+	walk(root, function(instance)
+		if found == nil and predicate(instance) then
+			found = instance
+		end
+	end)
+	return found
+end
+
+local function countIn(root, predicate)
+	local count = 0
+	walk(root, function(instance)
+		if predicate(instance) then
+			count += 1
+		end
+	end)
+	return count
+end
+
 local function fireButton(text)
 	local label = findByText(text)
 	check(label ~= nil, "button label: " .. text)
@@ -184,6 +204,64 @@ check(accordionCard.Size.Y.Offset > 52, "accordion card expands")
 check(targetLabel.Size.Y.Offset == 52, "header stays 52px after expand")
 accordionCard.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1 })
 check(accordionCard.Size.Y.Offset == 52, "accordion card closes")
+
+-- held item model + player items -------------------------------------------------
+fireButton("Held item model (world)")
+RunService.Heartbeat:Fire(2.1)
+local heldBillboard = findIn(Workspace, function(instance)
+	return instance.Name == "decay_held"
+end)
+check(heldBillboard ~= nil, "held item model billboard built for Enemy")
+check(heldBillboard:FindFirstChild("Model") ~= nil, "held model has a ViewportFrame")
+
+fireButton("Player items (equipped / crafting / research)")
+local itemsHeader = findByText("Player items (click a row)")
+check(itemsHeader ~= nil, "player items list exists")
+local itemsCard = itemsHeader.Parent
+check(rowCount(itemsCard) > 0, "player items rows rendered")
+
+local enemyHit = nil
+local enemyLoadout = GameData.playerLoadout(Enemy)
+check(enemyLoadout ~= nil and enemyLoadout.Equipped == "C4", "loadout reads Enemy C4")
+check(enemyLoadout.EquippedTool ~= nil, "loadout returns the equipped tool model")
+for _, instance in ipairs(itemsCard:GetDescendants()) do
+	if instance.Name == "Hit" and instance.ClassName == "TextButton" then
+		enemyHit = instance
+		break
+	end
+end
+check(enemyHit ~= nil, "player items row is clickable")
+enemyHit.Activated:Fire()
+
+local modelLabel = findByName("ModelLabel")
+check(modelLabel ~= nil and type(modelLabel.Text) == "string" and string.find(modelLabel.Text, "C4", 1, true) ~= nil, "model preview switches to Enemy C4")
+
+local detailRowsHeader = findByText("Item intel")
+check(detailRowsHeader ~= nil, "item intel list exists")
+check(rowCount(detailRowsHeader.Parent) > 0, "item intel rows rendered")
+
+-- respawn + join recovery ---------------------------------------------------------
+fireButton("Player ESP")
+local newCharacter = makeCharacter("Enemy", Vector3.new(60, 0, 60))
+Enemy.Character = newCharacter
+Enemy.CharacterAdded:Fire(newCharacter)
+local Newbie = addMockPlayer("Newbie", 888, Vector3.new(80, 0, 80))
+RunService.Heartbeat:Fire(1.6)
+
+local espCount = countIn(Workspace, function(instance)
+	return instance.Name == "decay_esp"
+end)
+check(espCount >= 2, "ESP rebuilt for respawned Enemy and joined Newbie")
+
+local enemyEsp = findIn(Enemy.Character, function(instance)
+	return instance.Name == "decay_esp"
+end)
+check(enemyEsp ~= nil, "respawned Enemy has a fresh ESP billboard")
+
+local heldCount = countIn(Workspace, function(instance)
+	return instance.Name == "decay_held"
+end)
+check(heldCount >= 1, "held model rebuilt after respawn")
 
 -- toast + unload -----------------------------------------------------------------
 client.Window:Notify({ Title = "test", Text = "toast" })

@@ -23,6 +23,7 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 - Player ESP (ชื่อ / ระยะ / HP, RichText, team color, **DOWN** เมื่อ wounded)
 - Player Outline (Highlight: outline อย่างเดียว, AlwaysOnTop, เฉพาะ player)
 - Sleeper ESP / Body Bag ESP / Loot ESP (crate, barrel, supply drop)
+- **Held item model**: โมเดล 3D ของไอเทมที่ผู้เล่นถืออยู่ (Replication.Tools / SkinTemplates) ลอยเหนือหัว — AWP / MP5 / C4 / Dynamite ฯลฯ
 - Fullbright
 
 **Combat**
@@ -38,6 +39,7 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 - Players HUD (ชื่อ, T#/solo, ระยะ, DOWN, จำนวน blueprint)
 - Survival HUD (Health, Hunger, Water, Bleeding, PlayTime, Strikes)
 - Trackers (Supply Drop, Heli Crash, **Patrol Heli สด + heading**, Locked Crate + timer/ตำแหน่ง)
+- **Player items**: การ์ด 3D preview ไอเทมที่ผู้เล่นถือ + ตาราง equipped / crafting queue / researched blueprints / skins (คลิกแถวเพื่อดูโมเดล)
 - Nearest Base scan 2.0: owner/auth, **Health / TC range / upkeep left / upkeep rate / structures แยกวัสดุ / auto turret (TurretState) / traps / doors locked / decaying**
 
 **World**
@@ -100,6 +102,7 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 
 - ไอคอนเป็น **Lucide** asset ID (ตรวจทุกตัวผ่าน `thumbnails.roblox.com` แล้ว state = Completed และภาพเป็นสีขาวล้วน จึงย้อมสีด้วย `ImageColor3` ได้): header, ปุ่ม minimize/expand/close, chevron ของ accordion, ปุ่ม slider, tab, ปุ่ม action
 - UI ใช้ **Linear / Raycast Precision** ตาม skill `roblox-fusion-linear-ui` (THEME / MOTION / B1 sidebar / C1 cards / T1 / S1 / O1 / A4+F2 / quick search / keybind pill / toast)
+- Player ESP / Highlight / held-item model ใช้ **reconcile timer** (1.5s / 2s) ทำให้ผู้เล่นที่เพิ่งเข้า, เกิดใหม่, หรือ stream เข้ามาทีหลังได้ ESP ครบโดยไม่ต้องกด toggle ใหม่
 - Fusion 0.3 ถอด `StateObject:get()` ออกแล้ว — โค้ดอ่านค่าผ่าน `Fusion.peek`
 - bundle แปลง `require(script.*)` / `require(Package.*)` เป็น `__require("Path")` ทั้งหมด จึงรันได้ใน `loadstring` ที่ `script` เป็น `nil`
 - **ยังไม่ได้ทดสอบใน Roblox client จริง** — ที่ทดสอบคือ compile (luau-compile), `gamedata` unit tests, UI smoke (สร้าง window ทุกแท็บ + Data tab + heartbeat + toggle ESP + unload บน mock datamodel) และ decayfeed suite
@@ -119,17 +122,20 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 | Structure HP (Twig 25 / Wood 250 / Stone 500 / Metal 1000 / HQM 2000) | `ReplicatedStorage.Structures` (`0163_Structures.luau`) — mirror เป็นตาราง 5 ค่า |
 | TC range | Base Claim `System.Top/Bot` (`0164_TC.luau`) |
 | Heli / turret / wounded | attributes `HeliActive/HeliPosition/HeliHeading`, `TurretState`, `Wounded` (`0970_HeliMap.luau`, `0198_AutoTurretClient.luau`, `1011_Unified.luau`) |
+| Held item models | `ReplicatedStorage.Replication.Tools` + `SkinTemplates` (AWP / MP5 / C4 / Dynamite …) |
+| Player loadout | `Player.ServerSettings.ReplicatingTool`, `CraftingQueue.Items`, `Blueprints`, `Skins` (`tree/Players.md`) |
 | Inventory counts | `PlayerGui.Inventory` slot `ItemName/Amount` (`0132_LocalInventoryModule.luau`, `0160_SharedInventoryModule.luau`) |
 
 - `ItemData`/`LootSettings` ถูก `require` แบบ lazy เมื่อกด **Load item / loot data** ครั้งแรก และ cache ไว้ — ไม่มีการยิง remote ของเกม (module ใช้ cache เดียวกับที่เกมโหลดตอน boot)
 - ถ้าโมดูลโหลดไม่ได้ การ์ดจะขึ้น `ItemData unavailable` แต่ฟีเจอร์อื่นยังทำงาน
 - **ข้อจำกัด**: ตาราง HP 5 ค่าอยู่ในโค้ด (mirror จาก `Structures`) — ถ้าเกมอัปเดตค่านี้ต้องแก้ตาม; Inventory อ่านได้เฉพาะของที่ถืออยู่ (ไม่รวม storage ที่ไม่ได้เปิด)
+- **Inventory ของผู้เล่นอื่นไม่ถูก replicate** — ฟีเจอร์ Player items แสดงเท่าที่ client รู้จริง: ไอเทมที่ถืออยู่ (`ReplicatingTool`), คิวคราฟ (`CraftingQueue`), วิจัยแล้ว (`Blueprints`), สกินที่มี (`Skins`) และโมเดล 3D ของไอเทมที่ถือ (จาก `Replication.Tools`)
 
 ### Tests
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tests\run_gamedata_test.ps1   # 98 checks
-powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 47 checks (mock datamodel)
+powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 72 checks (mock datamodel)
 powershell -ExecutionPolicy Bypass -File tests\run_feed_test.ps1       # 44 checks
 ```
 
