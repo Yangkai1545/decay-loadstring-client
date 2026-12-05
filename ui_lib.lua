@@ -15,7 +15,8 @@
 
 	Notes
 		Fusion 0.3 removed `Value:get()`; reads go through `Fusion.peek`.
-		No image asset IDs are invented here: every icon is a text glyph in ICONS.
+		Icons are Lucide Roblox asset IDs in ICONS (verified against the Roblox
+		thumbnails API, pure white artwork so ImageColor3 tints them).
 ]]
 
 local CONFIG = {
@@ -45,16 +46,29 @@ local THEME = {
 	Stroke = Color3.fromHex("#FFFFFF"),
 }
 
+-- Lucide icons. Every ID below was checked against
+-- https://thumbnails.roblox.com/v1/assets?assetIds=... (state = Completed) and the
+-- artwork is pure white, so ImageColor3 tinting works.
+-- Source mapping: https://github.com/Footagesus/Icons (lucide/dist/Icons.lua).
 local ICONS = {
-	Window = "*",
-	Minimize = "-",
-	Expand = "[]",
-	Close = "x",
-	Chevron = "v",
-	SliderLeft = "<",
-	SliderRight = ">",
-	Dot = "*",
-	Check = "+",
+	Window = "rbxassetid://134242818164054", -- crosshair
+	Minimize = "rbxassetid://118026365011536", -- minus
+	Expand = "rbxassetid://73085922906397", -- maximize-2
+	Close = "rbxassetid://110786993356448", -- x
+	Chevron = "rbxassetid://134243273101015", -- chevron-down
+	SliderRight = "rbxassetid://92473583511724", -- chevron-right
+	Eye = "rbxassetid://100033680381365", -- eye
+	Crosshair = "rbxassetid://134242818164054", -- crosshair
+	Sun = "rbxassetid://110150589884127", -- sun
+	User = "rbxassetid://81589895647169", -- user
+	Box = "rbxassetid://101768155599700", -- box
+	Map = "rbxassetid://95107167260947", -- map
+	Gauge = "rbxassetid://110273524101447", -- gauge
+	Target = "rbxassetid://87563802520297", -- target
+	Settings = "rbxassetid://80758916183665", -- settings
+	Activity = "rbxassetid://94212016861936", -- activity
+	Skull = "rbxassetid://137726256442333", -- skull
+	Zap = "rbxassetid://130551565616516", -- zap
 }
 
 local ANIM = {
@@ -93,6 +107,16 @@ local function addStroke(scope, parent, transparency, thickness)
 	})
 end
 
+local function resolveIcon(name)
+	if ICONS[name] then
+		return ICONS[name]
+	end
+	if type(name) == "string" and name:match("^rbxassetid://%d+$") then
+		return name
+	end
+	return ""
+end
+
 local function addText(scope, parent, props)
 	local label = scope:New("TextLabel")({
 		Name = props.Name or "Label",
@@ -113,6 +137,23 @@ local function addText(scope, parent, props)
 		Parent = parent,
 	})
 	return label
+end
+
+local function addIcon(scope, parent, props)
+	return scope:New("ImageLabel")({
+		Name = props.Name or "Icon",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Image = resolveIcon(props.Icon),
+		ImageColor3 = props.ImageColor3 or THEME.TextPrimary,
+		ImageTransparency = props.ImageTransparency or 0,
+		ScaleType = props.ScaleType or Enum.ScaleType.Fit,
+		Rotation = props.Rotation or 0,
+		Size = props.Size or UDim2.fromOffset(14, 14),
+		Position = props.Position or UDim2.new(),
+		AnchorPoint = props.AnchorPoint or Vector2.new(),
+		Parent = parent,
+	})
 end
 
 local function track(scope, connection)
@@ -249,15 +290,15 @@ function Library:CreateWindow(opts)
 		Parent = header,
 		[scope.Children] = {
 			scope:New("UICorner")({ CornerRadius = UDim.new(0, 7) }),
-			scope:New("TextLabel")({
-				BackgroundTransparency = 1,
-				Size = UDim2.fromScale(1, 1),
-				Font = FONT_BOLD,
-				Text = ICONS.Window,
-				TextSize = 14,
-				TextColor3 = THEME.AccentBlue,
-			}),
 		},
+	})
+
+	addIcon(scope, badge, {
+		Icon = "Window",
+		Size = UDim2.fromOffset(14, 14),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		ImageColor3 = THEME.AccentBlue,
 	})
 
 	addText(scope, header, {
@@ -278,12 +319,13 @@ function Library:CreateWindow(opts)
 	})
 
 	local controls = {
-		{ Icon = ICONS.Minimize, Size = 18, Action = "minimize" },
-		{ Icon = ICONS.Expand, Size = 14, Action = "expand" },
-		{ Icon = ICONS.Close, Size = 16, Action = "close" },
+		{ Icon = "Minimize", Size = 12, Action = "minimize" },
+		{ Icon = "Expand", Size = 11, Action = "expand" },
+		{ Icon = "Close", Size = 11, Action = "close" },
 	}
 
 	local controlFrames = {}
+	local controlIcons = {}
 	for index, control in ipairs(controls) do
 		local hoverGoal = scope:Value(1)
 		local hoverTween = scope:Tween(hoverGoal, ANIM.Hover)
@@ -296,22 +338,30 @@ function Library:CreateWindow(opts)
 			BackgroundTransparency = hoverTween,
 			AutoButtonColor = false,
 			BorderSizePixel = 0,
-			Text = control.Icon,
-			Font = FONT_MEDIUM,
-			TextSize = control.Size,
-			TextColor3 = THEME.TextMuted,
+			Text = "",
 			Parent = header,
 			[scope.Children] = {
 				scope:New("UICorner")({ CornerRadius = UDim.new(0, 6) }),
 			},
 			[scope.OnEvent("MouseEnter")] = function()
 				hoverGoal:set(0.1)
-				button.TextColor3 = THEME.TextPrimary
+				if controlIcons[index] then
+					controlIcons[index].ImageColor3 = THEME.TextPrimary
+				end
 			end,
 			[scope.OnEvent("MouseLeave")] = function()
 				hoverGoal:set(1)
-				button.TextColor3 = THEME.TextMuted
+				if controlIcons[index] then
+					controlIcons[index].ImageColor3 = THEME.TextMuted
+				end
 			end,
+		})
+		controlIcons[index] = addIcon(scope, button, {
+			Icon = control.Icon,
+			Size = UDim2.fromOffset(control.Size, control.Size),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			ImageColor3 = THEME.TextMuted,
 		})
 		controlFrames[index] = button
 	end
@@ -394,7 +444,7 @@ function Library:CreateWindow(opts)
 	local function applyExpanded(value)
 		expanded = value
 		sizeGoal:set(value and UDim2.fromOffset(720, 540) or UDim2.fromOffset(width, height))
-		controlFrames[2].Text = value and ICONS.Minimize or ICONS.Expand
+		controlIcons[2].Image = resolveIcon(value and "Minimize" or "Expand")
 	end
 
 	controlFrames[1].Activated:Connect(function()
@@ -467,16 +517,43 @@ function Window:AddTab(opts)
 	local activeGoal = scope:Value(index == 1 and 1 or 0)
 	local activeAmt = scope:Tween(activeGoal, ANIM.Tab)
 
+	local iconName = opts.Icon
+	local pillWidth = math.max(88, #name * 7 + (iconName and 54 or 26))
+
 	local pill = scope:New("TextButton")({
 		Name = name,
 		LayoutOrder = index,
-		Size = UDim2.fromOffset(math.max(78, #name * 8 + 28), 28),
+		Size = UDim2.fromOffset(pillWidth, 28),
 		BackgroundColor3 = THEME.CardBg,
 		BackgroundTransparency = scope:Computed(function(use)
 			return 1 - use(activeAmt) * 0.55
 		end),
 		AutoButtonColor = false,
 		BorderSizePixel = 0,
+		Text = "",
+		Parent = self.Root.Tabs,
+		[scope.Children] = {
+			scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
+		},
+	})
+
+	if iconName ~= nil then
+		addIcon(scope, pill, {
+			Icon = iconName,
+			Size = UDim2.fromOffset(13, 13),
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 13, 0.5, 0),
+			ImageColor3 = scope:Computed(function(use)
+				if use(activeAmt) > 0.5 then
+					return THEME.TextPrimary
+				end
+				return THEME.TextMuted
+			end),
+		})
+	end
+
+	addText(scope, pill, {
+		Name = "Title",
 		Text = name,
 		Font = FONT_MEDIUM,
 		TextSize = 13,
@@ -486,10 +563,8 @@ function Window:AddTab(opts)
 			end
 			return THEME.TextMuted
 		end),
-		Parent = self.Root.Tabs,
-		[scope.Children] = {
-			scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
-		},
+		Position = UDim2.fromOffset(iconName ~= nil and 31 or 12, 0),
+		Size = UDim2.new(1, -(iconName ~= nil and 37 or 18), 1, 0),
 	})
 
 	local content = scope:New("ScrollingFrame")({
@@ -799,14 +874,12 @@ function Tab:AddSlider(opts)
 		},
 	})
 
-	addText(scope, shell.Card, {
-		Text = ICONS.SliderRight,
-		Font = FONT_MEDIUM,
-		TextSize = 11,
-		TextColor3 = THEME.TextMuted,
-		Position = UDim2.new(1, -16, 0, 34),
-		Size = UDim2.fromOffset(12, 12),
-		TextXAlignment = Enum.TextXAlignment.Center,
+	addIcon(scope, shell.Card, {
+		Icon = "SliderRight",
+		Size = UDim2.fromOffset(10, 10),
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -10, 0, 42),
+		ImageColor3 = THEME.TextMuted,
 	})
 
 	local function quantize(raw)
@@ -900,15 +973,13 @@ function Tab:AddAccordion(opts)
 	})
 
 	local chevronRotation = scope:Value(0)
-	local chevron = addText(scope, shell.Card, {
+	addIcon(scope, shell.Card, {
 		Name = "Chevron",
-		Text = ICONS.Chevron,
-		Font = FONT_MEDIUM,
-		TextSize = 12,
-		TextColor3 = THEME.TextMuted,
-		Position = UDim2.new(1, -26, 0, 0),
-		Size = UDim2.fromOffset(14, 52),
-		TextXAlignment = Enum.TextXAlignment.Center,
+		Icon = "Chevron",
+		Size = UDim2.fromOffset(12, 12),
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -18, 0, 26),
+		ImageColor3 = THEME.TextMuted,
 		Rotation = chevronRotation,
 	})
 
@@ -1053,14 +1124,12 @@ function Tab:AddButton(opts)
 		Size = UDim2.new(1, -40, 1, 0),
 	})
 
-	addText(scope, shell.Card, {
-		Text = ICONS.Dot,
-		Font = FONT_MEDIUM,
-		TextSize = 12,
-		TextColor3 = THEME.AccentBlue,
-		TextXAlignment = Enum.TextXAlignment.Right,
-		Position = UDim2.new(1, -18, 0, 0),
-		Size = UDim2.fromOffset(14, 46),
+	addIcon(scope, shell.Card, {
+		Icon = "Zap",
+		Size = UDim2.fromOffset(12, 12),
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -16, 0.5, 0),
+		ImageColor3 = THEME.AccentBlue,
 	})
 
 	shell.Card.InputBegan:Connect(function(input)

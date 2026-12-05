@@ -70,6 +70,7 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 
 ## หมายเหตุ
 
+- ไอคอนเป็น **Lucide** asset ID (ตรวจทุกตัวผ่าน `thumbnails.roblox.com` แล้ว state = Completed และภาพเป็นสีขาวล้วน จึงย้อมสีด้วย `ImageColor3` ได้): header, ปุ่ม minimize/expand/close, chevron ของ accordion, ปุ่ม slider, tab (Eye / Crosshair), ปุ่ม action
 - Fusion 0.3 ถอด `StateObject:get()` ออกแล้ว — โค้ดอ่านค่าผ่าน `Fusion.peek`
 - bundle แปลง `require(script.*)` / `require(Package.*)` เป็น `__require("Path")` ทั้งหมด จึงรันได้ใน `loadstring` ที่ `script` เป็น `nil`
 - ยังไม่ได้ทดสอบใน Roblox client จริง: ที่ทดสอบคือ compile (Luau) + รัน `CreateWindow`/ทุก component ด้วย mock runtime ใน lune

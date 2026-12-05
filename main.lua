@@ -550,8 +550,8 @@ window = Library:CreateWindow({
 	end,
 })
 
-local visuals = window:AddTab({ Name = "Visuals" })
-local combat = window:AddTab({ Name = "Combat" })
+local visuals = window:AddTab({ Name = "Visuals", Icon = "Eye" })
+local combat = window:AddTab({ Name = "Combat", Icon = "Crosshair" })
 
 -- Visuals --------------------------------------------------------------------
 visuals:AddToggle({
