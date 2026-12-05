@@ -2,10 +2,10 @@
 -- Requires an executor environment that provides `loadstring` and `game:HttpGet`.
 
 local CONFIG = {
-	-- GitHub account: Yangkai1545, repo: decayclient, files at the repo root.
+	-- GitHub account: Yangkai1545, repo: decay-loadstring-client, files at the repo root.
 	-- Change this if you fork/rename, or override at runtime:
 	--   getgenv().DECAYCLIENT_BASE = "https://raw.githubusercontent.com/<USER>/<REPO>/main/"
-	BASE_URL = "https://raw.githubusercontent.com/Yangkai1545/decayclient/main/",
+	BASE_URL = "https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/",
 
 	FUSION = "fusion-0.3-bundle.lua", -- Fusion 0.3 (v0.3-beta) single-file bundle, returns the Fusion table
 	UI_LIB = "ui_lib.lua",            -- optional, produced in Phase 3 of ruleprompt.md
