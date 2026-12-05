@@ -29,6 +29,25 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 - Aim part (Head / UpperTorso / LowerTorso / HumanoidRootPart)
 - FOV circle
 
+**Intel**
+- Radar (self-centred, หันตามกล้อง, เห็นเพื่อน/ศัตรู/supply drop/locked crate)
+- Team HUD (ชื่อ, leader, alive/down, ระยะ)
+- Survival HUD (Health, Hunger, Water, Bleeding, PlayTime, Strikes)
+- Trackers (Supply Drop, Heli Crash, Locked Crate + timer/ตำแหน่ง)
+- Nearest Base scan (ระยะ, lock, authorized, จำนวน structure, วัสดุที่กำลัง decay)
+
+**World**
+- Structure ESP (crate / wall / floor / door / turret / furnace … พร้อมวัสดุ) + ตารางนับตามชนิด
+- Resource ESP (Metal/Stone/Sulfur Ore, Tree, Wood, Cloth, Mushrooms + stage/HP/amount)
+- NPC / Animal ESP (Bear, Scientist, Bandit + HP)
+- Vehicle ESP (Boat)
+
+**Utility**
+- Performance pack (ตัด fog / particle / smoke / fire / trail)
+- FPS / Ping / Clock overlay
+- Item values (อ่าน `ReplicatedStorage.ItemData`)
+- Blueprints list (จาก `Player.Blueprints`)
+
 ไม่รวม movement (speed/jump/fly) ตามที่ตกลง — เลี่ยง anti-cheat
 ทุกอย่างเป็น client-side ไม่มีการยิง remote ของเกม
 
@@ -73,6 +92,6 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 - ไอคอนเป็น **Lucide** asset ID (ตรวจทุกตัวผ่าน `thumbnails.roblox.com` แล้ว state = Completed และภาพเป็นสีขาวล้วน จึงย้อมสีด้วย `ImageColor3` ได้): header, ปุ่ม minimize/expand/close, chevron ของ accordion, ปุ่ม slider, tab (Eye / Crosshair), ปุ่ม action
 - Fusion 0.3 ถอด `StateObject:get()` ออกแล้ว — โค้ดอ่านค่าผ่าน `Fusion.peek`
 - bundle แปลง `require(script.*)` / `require(Package.*)` เป็น `__require("Path")` ทั้งหมด จึงรันได้ใน `loadstring` ที่ `script` เป็น `nil`
-- ยังไม่ได้ทดสอบใน Roblox client จริง: ที่ทดสอบคือ compile (Luau) + รัน `CreateWindow`/ทุก component ด้วย mock runtime ใน lune
+- ยังไม่ได้ทดสอบใน Roblox client จริง: ที่ทดสอบคือ compile (Luau), รัน `CreateWindow`/ทุก component ด้วย mock runtime, และรัน `main.lua` ทั้งไฟล์บน mock game tree (คลิกเปิดทุก toggle → tick heartbeat 4 รอบ → `Unload`) โดยไม่มี error
 - Fusion เป็น MIT license — © 2023 Elttob (<https://github.com/Elttob/Fusion>)
 - RemoteSpy ไม่ได้อยู่ใน repo นี้แล้ว — แยกไปอยู่ที่ `C:\decay\remotespy\` (เครื่องมือเดี่ยว ใช้ F3 ไม่ชนกับ client)

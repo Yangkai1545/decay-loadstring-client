@@ -107,6 +107,22 @@ local state = {
 	aimVisible = true,
 	aimPart = "Head",
 	fovCircle = false,
+	-- intel
+	radar = true,
+	radarRange = 300,
+	teamHUD = false,
+	survivalHUD = false,
+	trackers = false,
+	baseScan = {},
+	-- world
+	structureESP = false,
+	resourceESP = false,
+	npcESP = false,
+	vehicleESP = false,
+	-- utility
+	perf = false,
+	overlay = false,
+	itemWorth = false,
 }
 
 local function track(connection)
@@ -499,6 +515,547 @@ local function stopAim()
 	end)
 end
 
+-- intel / world helpers -------------------------------------------------------
+
+local function localRoot()
+	local character = LocalPlayer.Character
+	if character == nil then
+		return nil
+	end
+	return character:FindFirstChild("HumanoidRootPart")
+end
+
+local function localPosition()
+	local root = localRoot()
+	return root and root.Position or nil
+end
+
+local function readNumber(parent, name)
+	if parent == nil then
+		return nil
+	end
+	local child = parent:FindFirstChild(name, true)
+	if child and child:IsA("ValueBase") and type(child.Value) == "number" then
+		return child.Value
+	end
+	return nil
+end
+
+local function readBool(parent, name)
+	if parent == nil then
+		return nil
+	end
+	local child = parent:FindFirstChild(name, true)
+	if child and child:IsA("ValueBase") and type(child.Value) == "boolean" then
+		return child.Value
+	end
+	return nil
+end
+
+local function anchorsOf(instance)
+	if instance:IsA("Model") then
+		return instance.PrimaryPart or instance:FindFirstChildWhichIsA("BasePart", true)
+	end
+	if instance:IsA("BasePart") then
+		return instance
+	end
+	return nil
+end
+
+local function collectNamed(root, nameSet, out)
+	if root == nil then
+		return
+	end
+	if nameSet[root.Name] and (root:IsA("BasePart") or root:IsA("Model")) then
+		table.insert(out, root)
+	end
+	if root:IsA("BasePart") then
+		return
+	end
+	for _, descendant in ipairs(root:GetDescendants()) do
+		if nameSet[descendant.Name] and (descendant:IsA("BasePart") or descendant:IsA("Model")) then
+			table.insert(out, descendant)
+		end
+	end
+end
+
+-- nearest-first scan with a hard cap, so a forest of 2,519 trees cannot flood the UI
+local function nearestNamed(names, roots, limit)
+	local nameSet = {}
+	for _, name in ipairs(names) do
+		nameSet[name] = true
+	end
+	local found = {}
+	for _, root in ipairs(roots) do
+		collectNamed(root, nameSet, found)
+	end
+
+	local origin = localPosition()
+	local scored = {}
+	for _, instance in ipairs(found) do
+		local anchor = anchorsOf(instance)
+		if anchor then
+			table.insert(scored, {
+				Instance = instance,
+				Anchor = anchor,
+				Distance = origin and (anchor.Position - origin).Magnitude or 0,
+			})
+		end
+	end
+	table.sort(scored, function(a, b)
+		return a.Distance < b.Distance
+	end)
+
+	local out = {}
+	for index = 1, math.min(#scored, limit or 60) do
+		out[index] = scored[index]
+	end
+	return out
+end
+
+-- world ESP (capped, rebuilt on a timer) --------------------------------------
+local worldBills = {}
+
+local function clearWorldEsp(category)
+	for instance, entry in pairs(worldBills) do
+		if category == nil or entry.category == category then
+			pcall(function()
+				entry.gui:Destroy()
+			end)
+			worldBills[instance] = nil
+		end
+	end
+end
+
+local function buildWorldEsp(category, names, roots, color, limit, labeler)
+	clearWorldEsp(category)
+	local targets = nearestNamed(names, roots, limit)
+	for _, entry in ipairs(targets) do
+		local bill = Instance.new("BillboardGui")
+		bill.Name = "decay_" .. category
+		bill.AlwaysOnTop = true
+		bill.Size = UDim2.fromOffset(170, 16)
+		bill.StudsOffset = Vector3.new(0, 1.7, 0)
+		bill.MaxDistance = 1200
+		bill.LightInfluence = 0
+		bill.Adornee = entry.Anchor
+		bill.ResetOnSpawn = false
+
+		local label = Instance.new("TextLabel")
+		label.BackgroundTransparency = 1
+		label.Size = UDim2.fromScale(1, 1)
+		label.Font = Enum.Font.BuilderSansMedium
+		label.TextSize = 11
+		label.TextColor3 = color
+		label.Text = labeler and labeler(entry.Instance) or entry.Instance.Name
+		label.Parent = bill
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.new(0, 0, 0)
+		stroke.Thickness = 1
+		stroke.Transparency = 0.3
+		stroke.Parent = label
+
+		bill.Parent = entry.Anchor
+		worldBills[entry.Instance] = { gui = bill, category = category }
+	end
+	return #targets
+end
+
+local function countNames(names, roots)
+	local nameSet = {}
+	for _, name in ipairs(names) do
+		nameSet[name] = true
+	end
+	local found = {}
+	for _, root in ipairs(roots) do
+		collectNamed(root, nameSet, found)
+	end
+	local counts = {}
+	for _, instance in ipairs(found) do
+		counts[instance.Name] = (counts[instance.Name] or 0) + 1
+	end
+	local rows = {}
+	for name, count in pairs(counts) do
+		table.insert(rows, { Left = name, Right = "x" .. count })
+	end
+	table.sort(rows, function(a, b)
+		return a.Left < b.Left
+	end)
+	return rows
+end
+
+-- intel rows ------------------------------------------------------------------
+local function teamRows()
+	local rows = {}
+	local myRoot = localPosition()
+	for _, player in ipairs(Players:GetPlayers()) do
+		local alive, character = isAlive(player)
+		local same = sameTeam(player)
+		local distance = nil
+		if myRoot and character then
+			local root = character:FindFirstChild("HumanoidRootPart")
+			if root then
+				distance = math.floor((root.Position - myRoot).Magnitude)
+			end
+		end
+		local leader = readBool(player, "Leader")
+		local name = (leader and "* " or "") .. player.Name .. ((player == LocalPlayer) and " (you)" or "")
+		local right = (alive and "alive" or "down") .. (distance and (" | " .. distance .. "m") or "")
+		table.insert(rows, {
+			Left = name,
+			Right = right,
+			LeftColor = same and ESP_COLORS.ally or Color3.fromHex(THEME.TextPrimary),
+		})
+	end
+	table.sort(rows, function(a, b)
+		return a.Left < b.Left
+	end)
+	return rows
+end
+
+local function survivalRows()
+	local rows = {}
+	local stats = LocalPlayer:FindFirstChild("Stats")
+	local humanoid = nil
+	if LocalPlayer.Character then
+		humanoid = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	end
+
+	table.insert(rows, {
+		Left = "Health",
+		Right = humanoid and (math.floor(humanoid.Health) .. " HP") or "-",
+		RightColor = humanoid and (humanoid.Health > 60 and ESP_COLORS.ally or ESP_COLORS.danger) or nil,
+	})
+
+	local hunger = readNumber(stats, "Hunger")
+	local water = readNumber(stats, "Water")
+	local bleeding = readNumber(stats, "Bleeding")
+	if hunger then
+		table.insert(rows, { Left = "Hunger", Right = math.floor(hunger) .. "%" })
+	end
+	if water then
+		table.insert(rows, { Left = "Water", Right = math.floor(water) .. "%" })
+	end
+	if bleeding then
+		table.insert(rows, {
+			Left = "Bleeding",
+			Right = math.floor(bleeding) .. "%",
+			RightColor = bleeding > 0 and ESP_COLORS.danger or nil,
+		})
+	end
+
+	local playTime = readNumber(LocalPlayer, "PlayTime")
+	if playTime then
+		table.insert(rows, { Left = "PlayTime", Right = math.floor(playTime) .. "s" })
+	end
+
+	local strikes = LocalPlayer:FindFirstChild("Strikes")
+	if strikes then
+		local count = 0
+		for _, child in ipairs(strikes:GetChildren()) do
+			if child.Name == "Strike" then
+				count = count + 1
+			end
+		end
+		table.insert(rows, { Left = "Strikes", Right = tostring(count) })
+	end
+	return rows
+end
+
+local function lockedCrateInfo()
+	local monuments = workspace:FindFirstChild("GeneratedMonuments")
+	local oil = monuments and monuments:FindFirstChild("Oil Rig")
+	local puzzle = oil and oil:FindFirstChild("Oil Puzzle")
+	if puzzle == nil then
+		return nil, nil, nil, nil
+	end
+	local crate = puzzle:FindFirstChild("Crate")
+	local locked = crate and crate:FindFirstChild("Locked Crate")
+	local on = readBool(locked, "On")
+	local time = readNumber(locked, "Time")
+	local active = readBool(puzzle, "LockedCrateActive")
+	local position = puzzle:FindFirstChild("LockedCratePosition")
+	local pos = (position and position:IsA("Vector3Value")) and position.Value or nil
+	return on, time, active, pos
+end
+
+local function trackerRows()
+	local rows = {}
+	local origin = localPosition()
+	local replicated = game:GetService("ReplicatedStorage")
+
+	local function add(label, position, color)
+		if origin == nil or position == nil then
+			return
+		end
+		local distance = math.floor((position - origin).Magnitude)
+		if distance <= 0 then
+			return
+		end
+		table.insert(rows, { Left = label, Right = distance .. "m", RightColor = color })
+	end
+
+	local drop = replicated:FindFirstChild("ActiveSupplyDrop")
+	if drop and drop:IsA("Vector3Value") and drop.Value.Magnitude > 1 then
+		add("Supply Drop", drop.Value, ESP_COLORS.loot)
+	end
+
+	local heli = replicated:FindFirstChild("PatrolHeli")
+	local crash = heli and heli:FindFirstChild("CrashSite")
+	if crash and crash:IsA("Vector3Value") and crash.Value.Magnitude > 1 then
+		add("Heli Crash", crash.Value, ESP_COLORS.danger)
+	end
+
+	local on, time, active, position = lockedCrateInfo()
+	if active == true then
+		table.insert(rows, { Left = "Locked Crate", Right = "ACTIVE", RightColor = ESP_COLORS.danger })
+	elseif on == true then
+		table.insert(rows, {
+			Left = "Locked Crate",
+			Right = "open" .. (time and (" (" .. math.floor(time) .. "s)") or ""),
+			RightColor = ESP_COLORS.ally,
+		})
+	end
+	if position then
+		add("Locked Crate Pos", position, ESP_COLORS.danger)
+	end
+
+	if #rows == 0 then
+		table.insert(rows, { Left = "nothing tracked", Right = "-" })
+	end
+	return rows
+end
+
+local function baseRows()
+	local rows = {}
+	local root = workspace:FindFirstChild("PlayerBuiltStructures")
+	local deployables = root and root:FindFirstChild("Deployables")
+	if deployables == nil then
+		return { { Left = "no deployables folder", Right = "-" } }
+	end
+
+	local origin = localPosition()
+	local best, bestDistance = nil, math.huge
+	for _, child in ipairs(deployables:GetChildren()) do
+		if child.Name == "Base Claim" and child:IsA("Model") then
+			local anchor = anchorsOf(child)
+			local distance = (origin and anchor) and (anchor.Position - origin).Magnitude or 0
+			if distance < bestDistance then
+				best, bestDistance = child, distance
+			end
+		end
+	end
+	if best == nil then
+		return { { Left = "no base claim found", Right = "-" } }
+	end
+
+	table.insert(rows, { Left = "Base Claim", Right = math.floor(bestDistance) .. "m" })
+	local locked = readBool(best, "IsLocked")
+	table.insert(rows, {
+		Left = "Locked",
+		Right = locked and "yes" or "no",
+		RightColor = locked and ESP_COLORS.ally or ESP_COLORS.danger,
+	})
+	local hasLock = readBool(best, "HasLock")
+	if hasLock ~= nil then
+		table.insert(rows, { Left = "Has lock", Right = hasLock and "yes" or "no" })
+	end
+
+	local authorized = best:FindFirstChild("AuthorizedPlayers")
+	if authorized then
+		table.insert(rows, { Left = "Authorized", Right = tostring(#authorized:GetChildren()) })
+	end
+
+	local structures = best:FindFirstChild("Structures")
+	if structures then
+		local total = 0
+		for _, value in ipairs(structures:GetChildren()) do
+			if value:IsA("ValueBase") and type(value.Value) == "number" then
+				total = total + value.Value
+			end
+		end
+		table.insert(rows, { Left = "Structures", Right = tostring(total) })
+	end
+
+	local decaying = best:FindFirstChild("Decaying")
+	if decaying then
+		local parts = {}
+		for _, value in ipairs(decaying:GetChildren()) do
+			if value:IsA("ValueBase") and value.Value == true then
+				table.insert(parts, value.Name)
+			end
+		end
+		if #parts > 0 then
+			table.insert(rows, {
+				Left = "Decaying",
+				Right = table.concat(parts, ", "),
+				RightColor = ESP_COLORS.danger,
+			})
+		end
+	end
+	return rows
+end
+
+local function radarMarkers(range)
+	local markers = {}
+	local origin = localPosition()
+	local camera = workspace.CurrentCamera
+	if origin == nil or camera == nil then
+		return markers
+	end
+
+	local function push(position, color, size)
+		local delta = position - origin
+		local x = delta:Dot(camera.CFrame.RightVector) / range
+		local y = delta:Dot(camera.CFrame.LookVector) / range
+		if math.abs(x) > 1 or math.abs(y) > 1 then
+			return
+		end
+		table.insert(markers, { X = x, Y = -y, Color = color, Size = size })
+	end
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer then
+			local alive, character = isAlive(player)
+			local root = character and character:FindFirstChild("HumanoidRootPart")
+			if alive and root then
+				push(root.Position, sameTeam(player) and ESP_COLORS.ally or ESP_COLORS.enemy, 5)
+			end
+		end
+	end
+
+	local replicated = game:GetService("ReplicatedStorage")
+	local drop = replicated:FindFirstChild("ActiveSupplyDrop")
+	if drop and drop:IsA("Vector3Value") and drop.Value.Magnitude > 1 then
+		push(drop.Value, ESP_COLORS.loot, 6)
+	end
+	local _, _, _, cratePosition = lockedCrateInfo()
+	if cratePosition then
+		push(cratePosition, ESP_COLORS.danger, 6)
+	end
+	return markers
+end
+
+-- performance pack ------------------------------------------------------------
+local perfBackup = nil
+local perfDisabled = {}
+
+local function setPerformance(enabled)
+	if enabled then
+		if perfBackup == nil then
+			perfBackup = {
+				FogEnd = Lighting.FogEnd,
+				GlobalShadows = Lighting.GlobalShadows,
+				Ambient = Lighting.Ambient,
+			}
+		end
+		Lighting.FogEnd = 100000
+		Lighting.GlobalShadows = false
+		Lighting.Ambient = Color3.fromRGB(60, 60, 60)
+		task.spawn(function()
+			local visited = 0
+			for _, instance in ipairs(workspace:GetDescendants()) do
+				if not state.perf then
+					return
+				end
+				if
+					instance:IsA("ParticleEmitter")
+					or instance:IsA("Smoke")
+					or instance:IsA("Fire")
+					or instance:IsA("Trail")
+				then
+					if instance.Enabled then
+						instance.Enabled = false
+						table.insert(perfDisabled, instance)
+					end
+				end
+				visited = visited + 1
+				if visited % 800 == 0 then
+					task.wait()
+				end
+			end
+		end)
+	else
+		for _, instance in ipairs(perfDisabled) do
+			pcall(function()
+				if instance and instance.Parent then
+					instance.Enabled = true
+				end
+			end)
+		end
+		perfDisabled = {}
+		if perfBackup then
+			Lighting.FogEnd = perfBackup.FogEnd
+			Lighting.GlobalShadows = perfBackup.GlobalShadows
+			Lighting.Ambient = perfBackup.Ambient
+			perfBackup = nil
+		end
+	end
+end
+
+-- item / blueprint data -------------------------------------------------------
+local function itemValueRows()
+	local rows = {}
+	local replicated = game:GetService("ReplicatedStorage")
+	local module = replicated:FindFirstChild("ItemData")
+	if module == nil then
+		return { { Left = "ItemData module missing", Right = "-" } }
+	end
+	local ok, data = pcall(require, module)
+	if not ok or type(data) ~= "table" then
+		return { { Left = "ItemData failed to load", Right = "-" } }
+	end
+
+	local fields = { "Value", "Price", "SellPrice", "Sell", "Worth", "BuyPrice" }
+	local entries = {}
+	for key, entry in pairs(data) do
+		if type(entry) == "table" then
+			local value = nil
+			for _, field in ipairs(fields) do
+				if type(entry[field]) == "number" then
+					value = entry[field]
+					break
+				end
+			end
+			if value then
+				local name = type(entry.Name) == "string" and entry.Name or tostring(key)
+				table.insert(entries, { Name = name, Value = value })
+			end
+		end
+	end
+	table.sort(entries, function(a, b)
+		return a.Value > b.Value
+	end)
+	for index = 1, math.min(#entries, 15) do
+		table.insert(rows, { Left = entries[index].Name, Right = tostring(entries[index].Value) })
+	end
+	if #rows == 0 then
+		table.insert(rows, { Left = "no numeric value fields found", Right = "-" })
+	end
+	return rows
+end
+
+local function blueprintRows()
+	local rows = {}
+	local folder = LocalPlayer:FindFirstChild("Blueprints")
+	if folder then
+		for _, child in ipairs(folder:GetChildren()) do
+			if child:IsA("StringValue") then
+				local text = child.Value ~= "" and child.Value or child.Name
+				table.insert(rows, { Left = text, Right = "" })
+			end
+		end
+	end
+	table.sort(rows, function(a, b)
+		return a.Left < b.Left
+	end)
+	if #rows == 0 then
+		table.insert(rows, { Left = "no blueprints", Right = "-" })
+	end
+	return rows
+end
+
 -- FOV circle ----------------------------------------------------------------
 local fovFrame = Instance.new("Frame")
 fovFrame.Name = "decay_fov"
@@ -530,6 +1087,43 @@ local function updateFovCircle()
 	fovFrame.Size = UDim2.fromOffset(diameter, diameter)
 	fovStroke.Color = Color3.fromHex(THEME.AccentBlue)
 end
+
+-- FPS / ping / clock overlay --------------------------------------------------
+local overlayFrame = Instance.new("Frame")
+overlayFrame.Name = "decay_overlay"
+overlayFrame.Position = UDim2.fromOffset(12, 12)
+overlayFrame.Size = UDim2.fromOffset(196, 58)
+overlayFrame.BackgroundColor3 = Color3.fromHex("#121214")
+overlayFrame.BackgroundTransparency = 0.25
+overlayFrame.BorderSizePixel = 0
+overlayFrame.Visible = false
+overlayFrame.Parent = gui
+
+local overlayCorner = Instance.new("UICorner")
+overlayCorner.CornerRadius = UDim.new(0, 8)
+overlayCorner.Parent = overlayFrame
+
+local overlayStroke = Instance.new("UIStroke")
+overlayStroke.Color = Color3.new(1, 1, 1)
+overlayStroke.Transparency = 0.9
+overlayStroke.Thickness = 1
+overlayStroke.Parent = overlayFrame
+
+local overlayLabel = Instance.new("TextLabel")
+overlayLabel.BackgroundTransparency = 1
+overlayLabel.Size = UDim2.fromScale(1, 1)
+overlayLabel.Font = Enum.Font.BuilderSansMedium
+overlayLabel.TextSize = 11
+overlayLabel.TextColor3 = Color3.fromHex("#F5F5F7")
+overlayLabel.TextXAlignment = Enum.TextXAlignment.Left
+overlayLabel.TextYAlignment = Enum.TextYAlignment.Center
+overlayLabel.Text = ""
+overlayLabel.Parent = overlayFrame
+
+local overlayPadding = Instance.new("UIPadding")
+overlayPadding.PaddingLeft = UDim.new(0, 8)
+overlayPadding.PaddingTop = UDim.new(0, 4)
+overlayPadding.Parent = overlayLabel
 
 -- UI -------------------------------------------------------------------------
 local uiUrl = CONFIG.BASE_URL .. CONFIG.UI_LIB .. "?cb=" .. tostring(os.time())
@@ -726,9 +1320,228 @@ combat:AddAccordion({
 	end,
 })
 
+-- Intel ----------------------------------------------------------------------
+local intel = window:AddTab({ Name = "Intel", Icon = "Map" })
+local world = window:AddTab({ Name = "World", Icon = "Box" })
+local utility = window:AddTab({ Name = "Utility", Icon = "Settings" })
+
+local radar = intel:AddRadar({ Title = "Radar", Size = 200 })
+radar:SetRange(tostring(state.radarRange) .. "m")
+
+intel:AddToggle({
+	Name = "Radar (self-centred)",
+	Default = true,
+	Callback = function(value)
+		state.radar = value
+		if not value then
+			radar:SetMarkers({})
+		end
+	end,
+})
+
+intel:AddSlider({
+	Name = "Radar Range",
+	Min = 100,
+	Max = 800,
+	Step = 50,
+	Default = 300,
+	Callback = function(value)
+		state.radarRange = value
+		radar:SetRange(tostring(value) .. "m")
+	end,
+})
+
+local teamList = intel:AddList({ Title = "Team", MaxRows = 12 })
+intel:AddToggle({
+	Name = "Team HUD",
+	Callback = function(value)
+		state.teamHUD = value
+		if not value then
+			teamList:SetRows({})
+		end
+	end,
+})
+
+local survivalList = intel:AddList({ Title = "Survival", MaxRows = 8 })
+intel:AddToggle({
+	Name = "Survival HUD",
+	Callback = function(value)
+		state.survivalHUD = value
+		if not value then
+			survivalList:SetRows({})
+		end
+	end,
+})
+
+local trackerList = intel:AddList({ Title = "Trackers", MaxRows = 6 })
+intel:AddToggle({
+	Name = "Trackers (drop / heli / crate)",
+	Callback = function(value)
+		state.trackers = value
+		if not value then
+			trackerList:SetRows({})
+		end
+	end,
+})
+
+local baseList = intel:AddList({ Title = "Nearest Base", MaxRows = 8 })
+intel:AddButton({
+	Name = "Scan nearest base",
+	Callback = function()
+		baseList:SetRows(baseRows())
+	end,
+})
+
+-- World ----------------------------------------------------------------------
+local function deployablesRoot()
+	local root = workspace:FindFirstChild("PlayerBuiltStructures")
+	return root and root:FindFirstChild("Deployables")
+end
+
+local function structuresRoot()
+	local root = workspace:FindFirstChild("PlayerBuiltStructures")
+	return root and root:FindFirstChild("Structures")
+end
+
+local STRUCTURE_NAMES = {
+	"Wooden Crate",
+	"Locked Crate",
+	"Sleeping Bag",
+	"Base Claim",
+	"Auto Turret",
+	"Furnace",
+	"Large Furnace",
+	"Solar Panel",
+	"Workbench",
+	"Repair Bench",
+	"Research Table",
+	"Mixing Table",
+	"Shotgun Trap",
+	"Wooden Barricade",
+	"Wall",
+	"Frame",
+	"SquareFloor",
+	"SquareRoof",
+	"TriangleFloor",
+	"TriangleRoof",
+	"Doorway",
+	"Window",
+	"HalfWall",
+	"Metal Door",
+	"Armored Door",
+	"Wooden Door",
+	"Garage Door",
+	"High External Stone Wall",
+	"High External Stone Gate",
+}
+
+local RESOURCE_NAMES = { "Metal Ore", "Stone", "Sulfur Ore", "Tree", "Wood", "Cloth", "Mushrooms" }
+local NPC_NAMES = { "Bear", "Scientist", "NPC", "Bandit" }
+
+-- scientist / bandit folders only: never walk a whole monument (too many parts)
+local function npcRoots()
+	local roots = { workspace:FindFirstChild("Animals"), workspace:FindFirstChild("Junkpiles") }
+	local monuments = workspace:FindFirstChild("GeneratedMonuments")
+	if monuments then
+		for _, monument in ipairs(monuments:GetChildren()) do
+			for _, folderName in ipairs({ "Scientists", "BanditCamp", "AirfieldPuzzle" }) do
+				local folder = monument:FindFirstChild(folderName)
+				if folder then
+					table.insert(roots, folder)
+				end
+			end
+		end
+	end
+	return roots
+end
+
+local structureList = world:AddList({ Title = "Structures nearby", MaxRows = 10 })
+
+world:AddToggle({
+	Name = "Structure ESP",
+	Callback = function(value)
+		state.structureESP = value
+		if not value then
+			clearWorldEsp("structure")
+			structureList:SetRows({})
+		end
+	end,
+})
+
+world:AddToggle({
+	Name = "Resource ESP (ore / trees)",
+	Callback = function(value)
+		state.resourceESP = value
+		if not value then
+			clearWorldEsp("resource")
+		end
+	end,
+})
+
+world:AddToggle({
+	Name = "NPC / Animal ESP",
+	Callback = function(value)
+		state.npcESP = value
+		if not value then
+			clearWorldEsp("npc")
+		end
+	end,
+})
+
+world:AddToggle({
+	Name = "Vehicle ESP",
+	Callback = function(value)
+		state.vehicleESP = value
+		if not value then
+			clearWorldEsp("vehicle")
+		end
+	end,
+})
+
+-- Utility --------------------------------------------------------------------
+utility:AddToggle({
+	Name = "Performance pack (fog / particles)",
+	Callback = function(value)
+		state.perf = value
+		setPerformance(value)
+	end,
+})
+
+utility:AddToggle({
+	Name = "FPS / Ping / Clock overlay",
+	Callback = function(value)
+		state.overlay = value
+		overlayFrame.Visible = value
+	end,
+})
+
+local itemList = utility:AddList({ Title = "Item values", MaxRows = 10 })
+utility:AddButton({
+	Name = "Scan item values",
+	Callback = function()
+		itemList:SetRows(itemValueRows())
+	end,
+})
+
+local blueprintList = utility:AddList({ Title = "Blueprints", MaxRows = 10 })
+utility:AddButton({
+	Name = "List blueprints",
+	Callback = function()
+		blueprintList:SetRows(blueprintRows())
+	end,
+})
+
+utility:AddButton({
+	Name = "Unload client",
+	Callback = function()
+		if genv and genv().DecayClient then
+			genv().DecayClient.Unload()
+		end
+	end,
+})
+
 -- Unload ---------------------------------------------------------------------
 local unloaded = false
-
 local function Unload()
 	if unloaded then
 		return
@@ -738,6 +1551,12 @@ local function Unload()
 	pcall(stopAim)
 	pcall(clearPlayerEsp)
 	pcall(clearObjectEsp)
+	pcall(function()
+		clearWorldEsp(nil)
+	end)
+	if state.perf then
+		pcall(setPerformance, false)
+	end
 
 	if state.fullbright then
 		pcall(setFullbright, false)
@@ -801,6 +1620,10 @@ end
 local textAccumulator = 0
 local objectAccumulator = 0
 local refreshAccumulator = 0
+local hudAccumulator = 0
+local worldAccumulator = 0
+local overlayAccumulator = 0
+local fpsSmooth = 60
 
 track(RunService.Heartbeat:Connect(function(dt)
 	local camera = workspace.CurrentCamera
@@ -877,6 +1700,119 @@ track(RunService.Heartbeat:Connect(function(dt)
 					highlight.OutlineColor = sameTeam(player) and ESP_COLORS.ally or ESP_COLORS.enemy
 				end
 			end
+		end
+	end
+
+	-- intel HUDs ~2 Hz
+	hudAccumulator = hudAccumulator + dt
+	if hudAccumulator >= 0.5 then
+		hudAccumulator = 0
+		if state.radar then
+			radar:SetMarkers(radarMarkers(state.radarRange))
+		end
+		if state.teamHUD then
+			teamList:SetRows(teamRows())
+		end
+		if state.survivalHUD then
+			survivalList:SetRows(survivalRows())
+		end
+		if state.trackers then
+			trackerList:SetRows(trackerRows())
+		end
+	end
+
+	-- world ESP rebuild ~ every 3s (capped to nearest targets)
+	worldAccumulator = worldAccumulator + dt
+	if worldAccumulator >= 3 then
+		worldAccumulator = 0
+		local deployables = deployablesRoot()
+		local structures = structuresRoot()
+
+		if state.structureESP and deployables then
+			buildWorldEsp(
+				"structure",
+				STRUCTURE_NAMES,
+				{ deployables, structures },
+				ESP_COLORS.loot,
+				70,
+				function(instance)
+					local upgrade = nil
+					local value = instance:FindFirstChild("Upgrade", true)
+					if value and value:IsA("ValueBase") then
+						upgrade = tostring(value.Value)
+					end
+					return upgrade and (instance.Name .. " (" .. upgrade .. ")") or instance.Name
+				end
+			)
+			structureList:SetRows(countNames(STRUCTURE_NAMES, { deployables, structures }))
+		end
+
+		if state.resourceESP then
+			buildWorldEsp("resource", RESOURCE_NAMES, { workspace:FindFirstChild("OreSpawns"), workspace:FindFirstChild("TreeSpawns") }, ESP_COLORS.sleeper, 60, function(instance)
+				local stage = readNumber(instance, "Stage")
+				local health = readNumber(instance, "Health")
+				local amount = readNumber(instance, "Amount")
+				local parts = { instance.Name }
+				if stage then
+					table.insert(parts, "S" .. math.floor(stage))
+				end
+				if health then
+					table.insert(parts, math.floor(health) .. "hp")
+				end
+				if amount then
+					table.insert(parts, "x" .. math.floor(amount))
+				end
+				return table.concat(parts, " ")
+			end)
+		end
+
+		if state.npcESP then
+			buildWorldEsp(
+				"npc",
+				NPC_NAMES,
+				npcRoots(),
+				ESP_COLORS.danger,
+				40,
+				function(instance)
+					local humanoid = instance:FindFirstChildOfClass("Humanoid")
+					if humanoid then
+						return instance.Name .. " " .. math.floor(humanoid.Health) .. "hp"
+					end
+					return instance.Name
+				end
+			)
+		end
+
+		if state.vehicleESP then
+			buildWorldEsp("vehicle", { "Boat" }, { workspace }, ESP_COLORS.ally, 10, nil)
+		end
+	end
+
+	-- overlay 1 Hz
+	overlayAccumulator = overlayAccumulator + dt
+	fpsSmooth = fpsSmooth + ((1 / math.max(dt, 0.001)) - fpsSmooth) * 0.1
+	if overlayAccumulator >= 1 then
+		overlayAccumulator = 0
+		if state.overlay then
+			local ping = "?"
+			local ok, stats = pcall(function()
+				return game:GetService("Stats")
+			end)
+			if ok and stats then
+				local network = stats:FindFirstChild("Network")
+				local serverStats = network and network:FindFirstChild("ServerStatsItem")
+				local pingItem = serverStats and serverStats:FindFirstChild("Data Ping")
+				if pingItem then
+					ping = tostring(math.floor(pingItem:GetValue()))
+				end
+			end
+			overlayLabel.Text = string.format(
+				"FPS %d   PING %s ms\n%d players   %s",
+				math.floor(fpsSmooth + 0.5),
+				ping,
+				#Players:GetPlayers(),
+				os.date("%H:%M:%S")
+			)
 		end
 	end
 end))

@@ -1141,4 +1141,301 @@ function Tab:AddButton(opts)
 	return shell.Card
 end
 
+-- ---------------------------------------------------------------------------
+-- display components (added for the Intel / World / Utility tabs)
+-- ---------------------------------------------------------------------------
+
+-- A plain text row, no card. Use for section titles or single values.
+function Tab:AddLabel(opts)
+	opts = opts or {}
+	local scope = self.Scope
+	local label = addText(scope, self.Content, {
+		Name = opts.Name or "Label",
+		Text = opts.Text or "",
+		Font = opts.Bold and FONT_BOLD or (opts.Muted and FONT_REGULAR or FONT_MEDIUM),
+		TextSize = opts.Size or (opts.Bold and 13 or 12),
+		TextColor3 = opts.Color or (opts.Bold and THEME.TextPrimary or THEME.TextMuted),
+		Size = UDim2.new(1, -8, 0, opts.Height or 18),
+	})
+	return {
+		Object = label,
+		Set = function(text)
+			label.Text = tostring(text)
+		end,
+	}
+end
+
+-- A card that shows a list of rows: left text + right text, updated by SetRows.
+function Tab:AddList(opts)
+	opts = opts or {}
+	local scope = self.Scope
+	local maxRows = opts.MaxRows or 12
+	local rowHeight = opts.RowHeight or 20
+	local shell = self:_card(44, opts.Accent == false and THEME.CardOff or THEME.AccentBlue)
+
+	addText(scope, shell.Card, {
+		Name = "Header",
+		Text = opts.Title or "List",
+		Font = FONT_MEDIUM,
+		TextSize = 13,
+		Position = UDim2.fromOffset(18, 0),
+		Size = UDim2.new(1, -120, 0, 40),
+	})
+
+	local countLabel = addText(scope, shell.Card, {
+		Name = "Count",
+		Text = "",
+		Font = FONT_REGULAR,
+		TextSize = 11,
+		TextColor3 = THEME.TextMuted,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Position = UDim2.new(1, -18, 0, 0),
+		Size = UDim2.fromOffset(80, 40),
+	})
+
+	local rowsFrame = scope:New("Frame")({
+		Name = "Rows",
+		Position = UDim2.fromOffset(0, 42),
+		Size = UDim2.new(1, 0, 0, 0),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		Parent = shell.Card,
+		[scope.Children] = {
+			scope:New("UIListLayout")({
+				Padding = UDim.new(0, 2),
+				SortOrder = Enum.SortOrder.LayoutOrder,
+			}),
+		},
+	})
+
+	local liveRows = {}
+
+	local function clearRows()
+		for _, row in ipairs(liveRows) do
+			pcall(function()
+				row:Destroy()
+			end)
+		end
+		liveRows = {}
+	end
+
+	local function setRows(rows)
+		clearRows()
+		rows = rows or {}
+		local shown = math.min(#rows, maxRows)
+		for index = 1, shown do
+			local data = rows[index]
+			local row = Instance.new("Frame")
+			row.Name = "Row" .. index
+			row.LayoutOrder = index
+			row.Size = UDim2.new(1, -36, 0, rowHeight)
+			row.BackgroundTransparency = 1
+			row.BorderSizePixel = 0
+			row.Parent = rowsFrame
+
+			local left = Instance.new("TextLabel")
+			left.BackgroundTransparency = 1
+			left.Size = UDim2.new(1, -78, 1, 0)
+			left.Position = UDim2.fromOffset(18, 0)
+			left.Font = FONT_REGULAR
+			left.TextSize = 12
+			left.TextXAlignment = Enum.TextXAlignment.Left
+			left.TextTruncate = Enum.TextTruncate.AtEnd
+			left.TextColor3 = data.LeftColor or THEME.TextPrimary
+			left.Text = tostring(data.Left or "")
+			left.Parent = row
+
+			local right = Instance.new("TextLabel")
+			right.BackgroundTransparency = 1
+			right.AnchorPoint = Vector2.new(1, 0)
+			right.Position = UDim2.new(1, -2, 0, 0)
+			right.Size = UDim2.fromOffset(84, rowHeight)
+			right.Font = FONT_MEDIUM
+			right.TextSize = 12
+			right.TextXAlignment = Enum.TextXAlignment.Right
+			right.TextColor3 = data.RightColor or THEME.TextMuted
+			right.Text = tostring(data.Right or "")
+			right.Parent = row
+
+			table.insert(liveRows, row)
+		end
+
+		countLabel.Text = (#rows > shown) and (shown .. "/" .. #rows) or tostring(#rows)
+		rowsFrame.Size = UDim2.new(1, 0, 0, shown * (rowHeight + 2))
+		shell.Card.Size = UDim2.new(1, -8, 0, 46 + shown * (rowHeight + 2))
+	end
+
+	setRows(opts.Initial or {})
+
+	return {
+		SetRows = setRows,
+		Object = shell.Card,
+	}
+end
+
+-- A square radar/minimap: background image (optional) + live markers.
+-- Marker coords are -1..1 relative to the radar, 0,0 = centre.
+function Tab:AddRadar(opts)
+	opts = opts or {}
+	local scope = self.Scope
+	local size = opts.Size or 220
+	local shell = self:_card(size + 38, THEME.AccentBlue)
+
+	addText(scope, shell.Card, {
+		Name = "Header",
+		Text = opts.Title or "Radar",
+		Font = FONT_MEDIUM,
+		TextSize = 13,
+		Position = UDim2.fromOffset(18, 0),
+		Size = UDim2.new(1, -140, 0, 36),
+	})
+
+	local rangeLabel = addText(scope, shell.Card, {
+		Name = "Range",
+		Text = "300m",
+		Font = FONT_REGULAR,
+		TextSize = 11,
+		TextColor3 = THEME.TextMuted,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Position = UDim2.new(1, -18, 0, 0),
+		Size = UDim2.fromOffset(100, 36),
+	})
+
+	local square = scope:New("Frame")({
+		Name = "Radar",
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 38),
+		Size = UDim2.fromOffset(size, size),
+		BackgroundColor3 = THEME.PanelBg,
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		Parent = shell.Card,
+		[scope.Children] = {
+			scope:New("UICorner")({ CornerRadius = UDim.new(0, 10) }),
+			scope:New("UIStroke")({
+				Color = THEME.Stroke,
+				Transparency = 0.9,
+				Thickness = 1,
+				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+			}),
+		},
+	})
+
+	local background = addIcon(scope, square, {
+		Name = "MapImage",
+		Icon = "",
+		Size = UDim2.fromScale(1, 1),
+		ImageTransparency = 0.35,
+		ImageColor3 = THEME.TextPrimary,
+		Visible = false,
+	})
+
+	local markers = scope:New("Frame")({
+		Name = "Markers",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Parent = square,
+	})
+
+	local centerDot = scope:New("Frame")({
+		Name = "Self",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(6, 6),
+		BackgroundColor3 = THEME.TextPrimary,
+		BorderSizePixel = 0,
+		Parent = markers,
+		[scope.Children] = {
+			scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
+		},
+	})
+
+	local crosshairH = scope:New("Frame")({
+		Name = "CrossH",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(1, 0),
+		BackgroundColor3 = THEME.CardOff,
+		BackgroundTransparency = 0.7,
+		BorderSizePixel = 0,
+		Parent = markers,
+	})
+	scope:New("Frame")({
+		Name = "CrossV",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(0, 1),
+		BackgroundColor3 = THEME.CardOff,
+		BackgroundTransparency = 0.7,
+		BorderSizePixel = 0,
+		Parent = markers,
+	})
+
+	local circle = scope:New("Frame")({
+		Name = "Ring",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromScale(0.82, 0.82),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Parent = markers,
+		[scope.Children] = {
+			scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
+			scope:New("UIStroke")({
+				Color = THEME.CardOff,
+				Transparency = 0.75,
+				Thickness = 1,
+			}),
+		},
+	})
+
+	local liveMarkers = {}
+
+	local function clearMarkers()
+		for _, marker in ipairs(liveMarkers) do
+			pcall(function()
+				marker:Destroy()
+			end)
+		end
+		liveMarkers = {}
+	end
+
+	local function setMarkers(list)
+		clearMarkers()
+		for _, marker in ipairs(list or {}) do
+			local dot = Instance.new("Frame")
+			dot.Name = "Mark"
+			dot.AnchorPoint = Vector2.new(0.5, 0.5)
+			dot.Position = UDim2.fromScale(0.5 + (marker.X or 0) * 0.5, 0.5 + (marker.Y or 0) * 0.5)
+			dot.Size = UDim2.fromOffset(marker.Size or 5, marker.Size or 5)
+			dot.BackgroundColor3 = marker.Color or THEME.AccentBlue
+			dot.BorderSizePixel = 0
+			dot.Parent = markers
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(1, 0)
+			corner.Parent = dot
+			table.insert(liveMarkers, dot)
+		end
+	end
+
+	local api = {
+		Object = shell.Card,
+		SetRange = function(text)
+			rangeLabel.Text = tostring(text)
+		end,
+		SetBackground = function(image)
+			if image ~= nil and image ~= "" then
+				background.Image = image
+				background.Visible = true
+			else
+				background.Visible = false
+			end
+		end,
+		SetMarkers = setMarkers,
+	}
+
+	return api
+end
+
 return Library
