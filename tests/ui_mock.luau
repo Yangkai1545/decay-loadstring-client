@@ -850,6 +850,19 @@ local authorized = makeValue("Folder", "AuthorizedPlayers", nil)
 authorized:Add(makeValue("NumberValue", "555", 555))
 baseClaim:Add(authorized)
 
+-- second base claim without HQM / crates (base filter test)
+local baseClaim2 = makeModel("Base Claim", Vector3.new(20, 0, 20))
+baseClaim2.Parent = deployables
+baseClaim2:Add(makeValue("IntValue", "Id", 8))
+baseClaim2:Add(makeValue("NumberValue", "Health", 1000))
+local structures2 = makeValue("Folder", "Structures", nil)
+structures2:Add(makeValue("IntValue", "Wood", 1))
+baseClaim2:Add(structures2)
+local system2 = makeValue("Folder", "System", nil)
+system2:Add(makeValue("Vector3Value", "Top", Vector3.new(30, 100, 30)))
+system2:Add(makeValue("Vector3Value", "Bot", Vector3.new(10, -100, 10)))
+baseClaim2:Add(system2)
+
 local torchDrop = Instance.new("Model")
 torchDrop.Name = "Torch"
 local torchPart = Instance.new("Part")

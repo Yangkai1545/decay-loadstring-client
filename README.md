@@ -66,6 +66,9 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 - Containers nearby: แสดงเฉพาะชนิดที่ loot table มีไอเทมที่เลือก (อย่างน้อย 1), คลิกเพื่อดู **loot table** (item/โอกาส/จำนวน) พร้อมไฮไลต์ไอเทมที่เลือก
 
 **Raid (แท็บใหม่)**
+- **Base Claim ESP (range + materials)**: label เหนือฐานทุกหลัง — `Base #id · 120m · HQM2 M5 S3 W10 · 3c · HP…` (สีตาม target/locked/decaying)
+- **Base filter (multi-chip)**: HQM / Metal / Stone / Wood / Crates — แสดงฐานที่มีอย่างน้อย 1 อย่าง (หรือ Require all) + Clear
+- **Target base**: คลิกแถว → แถว highlight + ESP `★ TARGET` + **beam จากตัวเราไปฐาน**; ปุ่ม Next nearest / Clear target
 - **Raid ESP (all storage / loot in map)**: highlight **ทุกกล่อง/ถัง/storage/dropped item ทั้งแมพ** (ไม่จำกัดฐาน) — label บอกชื่อ, จำนวน slot, จำนวนของที่รู้, `★` เมื่อตรงไอเทมที่เลือก
 - **Items to find (multi-select)**: เลือกได้หลายไอเทม (รวมของที่เคยเปิดใน storage) ใช้ร่วมกับ Loot/Raid ESP
 - เลือก **Base Claim** ที่จะ raid จากรายการ (ระยะ + วัสดุโดยย่อ)
@@ -169,7 +172,7 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tests\run_gamedata_test.ps1   # 98 checks
-powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 146 checks (mock datamodel)
+powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 164 checks (mock datamodel)
 powershell -ExecutionPolicy Bypass -File tests\run_feed_test.ps1       # 44 checks
 ```
 

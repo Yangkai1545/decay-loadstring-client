@@ -1538,6 +1538,20 @@ function Tab:AddList(opts)
 			right.Text = tostring(data.Right or "")
 			right.Parent = row
 
+			if data.Selected then
+				local accent = Instance.new("Frame")
+				accent.Name = "SelectedBar"
+				accent.AnchorPoint = Vector2.new(0, 0.5)
+				accent.Position = UDim2.new(0, 1, 0.5, 0)
+				accent.Size = UDim2.new(0, 2, 1, -6)
+				accent.BackgroundColor3 = THEME.AccentPrimary
+				accent.BorderSizePixel = 0
+				accent.Parent = row
+				local accentCorner = Instance.new("UICorner")
+				accentCorner.CornerRadius = UDim.new(1, 0)
+				accentCorner.Parent = accent
+			end
+
 			local handler = data.OnClick or opts.OnClick
 			if handler then
 				local click = Instance.new("TextButton")
@@ -1575,6 +1589,114 @@ function Tab:AddList(opts)
 	return {
 		SetRows = setRows,
 		Object = shell.Card,
+	}
+end
+
+-- A row of multi-select chips (used for base filters).
+function Tab:AddChipRow(opts)
+	opts = opts or {}
+	local scope = self.Scope
+	local options = opts.Options or {}
+	local selected = {}
+	for _, name in ipairs(opts.Selected or {}) do
+		selected[name] = true
+	end
+	local shell = self:_card(82, nil)
+	self:_register(shell.Card, opts.Title or "Filters")
+
+	addText(scope, shell.Card, {
+		Name = "Header",
+		Text = opts.Title or "Filters",
+		Font = FONT_MEDIUM,
+		TextSize = 13,
+		Position = UDim2.fromOffset(16, 0),
+		Size = UDim2.new(1, -32, 0, 36),
+	})
+
+	local row = scope:New("Frame")({
+		Name = "Chips",
+		Position = UDim2.fromOffset(14, 40),
+		Size = UDim2.new(1, -28, 0, 28),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Parent = shell.Card,
+		[scope.Children] = {
+			scope:New("UIListLayout")({
+				Padding = UDim.new(0, 6),
+				SortOrder = Enum.SortOrder.LayoutOrder,
+				FillDirection = Enum.FillDirection.Horizontal,
+				VerticalAlignment = Enum.VerticalAlignment.Center,
+			}),
+		},
+	})
+
+	local buttons = {}
+	local function refresh()
+		for _, entry in ipairs(buttons) do
+			local on = selected[entry.name] == true
+			entry.button.BackgroundColor3 = on and THEME.AccentPrimary or THEME.CardBg
+			entry.button.BackgroundTransparency = on and 0.12 or 0.05
+			entry.label.TextColor3 = on and THEME.TextPrimary or THEME.TextMuted
+			entry.stroke.Color = on and THEME.AccentGlow or THEME.StrokeColor
+			entry.stroke.Transparency = on and 0.2 or THEME.StrokeIdle
+		end
+	end
+
+	for index, name in ipairs(options) do
+		local width = math.max(52, #tostring(name) * 8 + 22)
+		local button = scope:New("TextButton")({
+			Name = "Chip" .. index,
+			LayoutOrder = index,
+			Size = UDim2.fromOffset(width, 26),
+			BackgroundColor3 = THEME.CardBg,
+			BackgroundTransparency = 0.05,
+			AutoButtonColor = false,
+			BorderSizePixel = 0,
+			Text = "",
+			Parent = row,
+			[scope.Children] = {
+				scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
+			},
+		})
+		local stroke = scope:New("UIStroke")({
+			Color = THEME.StrokeColor,
+			Transparency = THEME.StrokeIdle,
+			Thickness = 1,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+			Parent = button,
+		})
+		local label = addText(scope, button, {
+			Name = "Text",
+			Text = tostring(name),
+			Font = FONT_MEDIUM,
+			TextSize = 11,
+			TextColor3 = THEME.TextMuted,
+			Size = UDim2.fromScale(1, 1),
+			TextXAlignment = Enum.TextXAlignment.Center,
+		})
+		button.Activated:Connect(function()
+			selected[name] = not selected[name]
+			refresh()
+			if opts.OnClick then
+				opts.OnClick(name, selected[name], selected)
+			end
+		end)
+		table.insert(buttons, { name = name, button = button, label = label, stroke = stroke })
+	end
+
+	refresh()
+	return {
+		Object = shell.Card,
+		SetSelected = function(set)
+			selected = {}
+			for _, name in ipairs(set or {}) do
+				selected[name] = true
+			end
+			refresh()
+		end,
+		GetSelected = function()
+			return selected
+		end,
 	}
 end
 
@@ -1875,6 +1997,24 @@ function Tab:AddSlotGrid(opts)
 				local barCorner = Instance.new("UICorner")
 				barCorner.CornerRadius = UDim.new(1, 0)
 				barCorner.Parent = bar
+			end
+
+			if slot.Selected then
+				local badge = Instance.new("TextLabel")
+				badge.Name = "Check"
+				badge.Position = UDim2.fromOffset(3, 3)
+				badge.Size = UDim2.fromOffset(15, 15)
+				badge.BackgroundColor3 = THEME.AccentPrimary
+				badge.BackgroundTransparency = 0.05
+				badge.BorderSizePixel = 0
+				badge.Font = FONT_BOLD
+				badge.TextSize = 10
+				badge.TextColor3 = THEME.TextPrimary
+				badge.Text = "✓"
+				badge.Parent = frame
+				local badgeCorner = Instance.new("UICorner")
+				badgeCorner.CornerRadius = UDim.new(1, 0)
+				badgeCorner.Parent = badge
 			end
 
 			frame.Activated:Connect(function()

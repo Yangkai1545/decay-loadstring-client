@@ -462,6 +462,52 @@ boxHit.Activated:Fire()
 check(findByText("Rifle Bullet") ~= nil, "box contents show a known item")
 check(findByText("x50") ~= nil, "box contents show item amount")
 
+-- base ESP / filter / target -----------------------------------------------------
+fireButton("Base Claim ESP (range + materials)")
+RunService.Heartbeat:Fire(3.2)
+local baseEspBillboard = findIn(Workspace, function(instance)
+	return instance.Name == "decay_base_esp"
+end)
+check(baseEspBillboard ~= nil, "base claim ESP exists")
+local baseEspText = findIn(baseEspBillboard, function(instance)
+	return instance.ClassName == "TextLabel"
+end)
+check(baseEspText ~= nil and string.find(baseEspText.Text, "m", 1, true) ~= nil, "base ESP shows range")
+check(string.find(baseEspText.Text, "HQM", 1, true) ~= nil, "base ESP shows HQM count")
+check(string.find(baseEspText.Text, "TARGET", 1, true) ~= nil, "base ESP marks the target")
+RunService.Heartbeat:Fire(0.4)
+check(findIn(Workspace, function(instance)
+	return instance.Name == "decay_base_target_beam"
+end) ~= nil, "target beam connects player to base")
+
+local hqmChip = nil
+walk(CoreGui, function(instance)
+	if instance.ClassName == "TextButton" and instance.Name:match("^Chip") then
+		for _, child in ipairs(instance:GetChildren()) do
+			if child.ClassName == "TextLabel" and child.Text == "HQM" then
+				hqmChip = instance
+			end
+		end
+	end
+end)
+check(hqmChip ~= nil, "HQM filter chip exists")
+hqmChip.Activated:Fire()
+local baseListHeader = findLabelStarting("Base claims")
+check(rowCount(baseListHeader.Parent) == 1, "HQM filter hides bases without HQM")
+fireButton("Clear base filter")
+check(rowCount(baseListHeader.Parent) == 2, "clear base filter restores both bases")
+
+fireButton("Clear base target")
+RunService.Heartbeat:Fire(0.4)
+check(findIn(Workspace, function(instance)
+	return instance.Name == "decay_base_target_beam"
+end) == nil, "clear target removes the beam")
+fireButton("Base Claim ESP (range + materials)")
+RunService.Heartbeat:Fire(3.2)
+check(countIn(Workspace, function(instance)
+	return instance.Name == "decay_base_esp"
+end) == 0, "base ESP clears when off")
+
 -- steady aim + esp distance -------------------------------------------------------
 fireButton("Steady aim (no sway / recoil)")
 RunService.Heartbeat:Fire(0.2)

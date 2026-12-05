@@ -131,6 +131,10 @@ local state = {
 	lootESP = false,
 	lootFilters = {},
 	raidESP = false,
+	baseESP = false,
+	baseFilter = {},
+	baseFilterAll = false,
+	targetBase = nil,
 	-- utility
 	perf = false,
 	overlay = false,
@@ -2930,39 +2934,144 @@ local RAID_STORAGE_NAMES = {
 	["Base Claim"] = true,
 }
 
+local function baseCrates(base)
+	local deployables = deployablesRoot()
+	if deployables == nil or base == nil then
+		return 0
+	end
+	local count = 0
+	for _, child in ipairs(deployables:GetChildren()) do
+		if child.Name == "Wooden Crate" and child:IsA("Model") then
+			local anchor = anchorsOf(child)
+			local inside = GameData and GameData.baseInsideTC and GameData.baseInsideTC(base, anchor and anchor.Position or nil) or nil
+			if inside == nil or inside == true then
+				count += 1
+			end
+		end
+	end
+	return count
+end
+
+local function baseDecaying(base)
+	local decaying = base and base:FindFirstChild("Decaying")
+	if decaying == nil then
+		return false
+	end
+	for _, value in ipairs(decaying:GetChildren()) do
+		if value:IsA("ValueBase") and value.Value == true then
+			return true
+		end
+	end
+	return false
+end
+
+local function baseInfo(base)
+	local origin = localPosition()
+	local anchor = anchorsOf(base)
+	local distance = origin and anchor and (anchor.Position - origin).Magnitude or 0
+	local counts = numberFolder(base, "Structures")
+	return {
+		Model = base,
+		Id = readNumber(base, "Id"),
+		Distance = distance,
+		Health = readNumber(base, "Health"),
+		Locked = readBool(base, "IsLocked") == true,
+		Decaying = baseDecaying(base),
+		Crates = baseCrates(base),
+		Counts = {
+			Wood = counts.Wood or 0,
+			Stone = counts.Stone or 0,
+			Metal = counts.Metal or 0,
+			HQM = counts.HighQualityMetal or 0,
+		},
+	}
+end
+
+local function baseFilterActive()
+	return next(state.baseFilter) ~= nil
+end
+
+local function baseMatchesFilter(info)
+	if not baseFilterActive() then
+		return true
+	end
+	local checks = {
+		HQM = info.Counts.HQM > 0,
+		Metal = info.Counts.Metal > 0,
+		Stone = info.Counts.Stone > 0,
+		Wood = info.Counts.Wood > 0,
+		Crates = info.Crates > 0,
+	}
+	local anyOk, allOk = false, true
+	for key, on in pairs(state.baseFilter) do
+		if on then
+			if checks[key] then
+				anyOk = true
+			else
+				allOk = false
+			end
+		end
+	end
+	if state.baseFilterAll then
+		return allOk
+	end
+	return anyOk
+end
+
+local function baseInfoBits(info)
+	local bits = {}
+	if info.Counts.HQM > 0 then
+		table.insert(bits, "HQM" .. info.Counts.HQM)
+	end
+	if info.Counts.Metal > 0 then
+		table.insert(bits, "M" .. info.Counts.Metal)
+	end
+	if info.Counts.Stone > 0 then
+		table.insert(bits, "S" .. info.Counts.Stone)
+	end
+	if info.Counts.Wood > 0 then
+		table.insert(bits, "W" .. info.Counts.Wood)
+	end
+	if info.Crates > 0 then
+		table.insert(bits, info.Crates .. "c")
+	end
+	return table.concat(bits, " ")
+end
+
 local function baseClaimRows()
 	local deployables = deployablesRoot()
-	local origin = localPosition()
 	local rows = {}
 	if deployables == nil then
 		return { { Left = "no deployables folder", Right = "-" } }
 	end
+	local infos = {}
 	for _, child in ipairs(deployables:GetChildren()) do
 		if child.Name == "Base Claim" and child:IsA("Model") then
-			local anchor = anchorsOf(child)
-			local distance = origin and anchor and (anchor.Position - origin).Magnitude or 0
-			local structures = numberFolder(child, "Structures")
-			local bits = {}
-			for _, material in ipairs(RAID_MATERIALS) do
-				local count = structures[material]
-				if count and count > 0 then
-					local label = shortMaterial(material == "HighQualityMetal" and "High Quality Metal" or material)
-					table.insert(bits, label .. " " .. math.floor(count))
-				end
+			local info = baseInfo(child)
+			if info.Model == state.targetBase or baseMatchesFilter(info) then
+				table.insert(infos, info)
 			end
-			local id = readNumber(child, "Id")
-			table.insert(rows, {
-				Left = "Base Claim" .. (id and (" #" .. math.floor(id)) or ""),
-				Right = math.floor(distance) .. "m · " .. table.concat(bits, " "),
-				Data = child,
-			})
 		end
 	end
-	table.sort(rows, function(a, b)
-		return a.Left < b.Left
+	table.sort(infos, function(a, b)
+		return a.Distance < b.Distance
 	end)
+	for _, info in ipairs(infos) do
+		local target = info.Model == state.targetBase
+		local left = "Base Claim" .. (info.Id and (" #" .. math.floor(info.Id)) or "")
+		if target then
+			left = "★ " .. left
+		end
+		table.insert(rows, {
+			Left = left,
+			Right = math.floor(info.Distance) .. "m · " .. baseInfoBits(info),
+			Data = info.Model,
+			Selected = target,
+			RightColor = target and ESP_COLORS.enemy or nil,
+		})
+	end
 	if #rows == 0 then
-		table.insert(rows, { Left = "no base claims", Right = "-" })
+		table.insert(rows, { Left = baseFilterActive() and "no base matches the filter" or "no base claims", Right = "-" })
 	end
 	return rows
 end
@@ -3299,6 +3408,152 @@ local function buildRaidEsp()
 		bill.Parent = entry.Anchor
 		raidEspBills[entry.Instance] = { bill = bill }
 	end
+end
+
+-- base claim ESP + target beam ------------------------------------------------
+local baseEspBills = {}
+
+local function clearBaseEsp()
+	for instance, entry in pairs(baseEspBills) do
+		if entry.bill then
+			pcall(function()
+				entry.bill:Destroy()
+			end)
+		end
+	end
+	baseEspBills = {}
+end
+
+local function buildBaseEsp()
+	clearBaseEsp()
+	if not state.baseESP then
+		return
+	end
+	local deployables = deployablesRoot()
+	if deployables == nil then
+		return
+	end
+	local infos = {}
+	for _, child in ipairs(deployables:GetChildren()) do
+		if child.Name == "Base Claim" and child:IsA("Model") then
+			local info = baseInfo(child)
+			if info.Distance <= state.espDistance and (info.Model == state.targetBase or baseMatchesFilter(info)) then
+				table.insert(infos, info)
+			end
+		end
+	end
+	table.sort(infos, function(a, b)
+		return a.Distance < b.Distance
+	end)
+
+	for index = 1, math.min(#infos, 40) do
+		local info = infos[index]
+		local target = info.Model == state.targetBase
+		local parts = {
+			"Base" .. (info.Id and (" #" .. math.floor(info.Id)) or ""),
+			math.floor(info.Distance) .. "m",
+		}
+		local mats = baseInfoBits(info)
+		if mats ~= "" then
+			table.insert(parts, mats)
+		end
+		if info.Health then
+			table.insert(parts, "HP" .. math.floor(info.Health))
+		end
+		if info.Decaying then
+			table.insert(parts, "DECAY")
+		end
+		if target then
+			table.insert(parts, "★ TARGET")
+		end
+
+		local color = ESP_COLORS.loot
+		if target then
+			color = ESP_COLORS.enemy
+		elseif info.Decaying then
+			color = ESP_COLORS.danger
+		elseif info.Locked then
+			color = ESP_COLORS.ally
+		end
+
+		local bill = Instance.new("BillboardGui")
+		bill.Name = "decay_base_esp"
+		bill.AlwaysOnTop = true
+		bill.Size = UDim2.fromOffset(250, 14)
+		bill.StudsOffset = Vector3.new(0, 3.2, 0)
+		bill.MaxDistance = state.espDistance
+		bill.LightInfluence = 0
+		bill.Adornee = info.Model.PrimaryPart or info.Model:FindFirstChildWhichIsA("BasePart", true)
+		bill.ResetOnSpawn = false
+		if bill.Adornee then
+			local label = Instance.new("TextLabel")
+			label.BackgroundTransparency = 1
+			label.Size = UDim2.fromScale(1, 1)
+			label.Font = Enum.Font.BuilderSansMedium
+			label.TextSize = state.espTextSize
+			label.TextColor3 = color
+			label.TextTruncate = Enum.TextTruncate.AtEnd
+			label.Text = table.concat(parts, " · ")
+			label.Parent = bill
+			local stroke = Instance.new("UIStroke")
+			stroke.Color = Color3.new(0, 0, 0)
+			stroke.Thickness = 1
+			stroke.Transparency = 0.3
+			stroke.Parent = label
+			bill.Parent = bill.Adornee
+			baseEspBills[info.Model] = { bill = bill }
+		end
+	end
+end
+
+local targetBeamPart = nil
+
+local function clearTargetBeam()
+	if targetBeamPart then
+		pcall(function()
+			targetBeamPart:Destroy()
+		end)
+		targetBeamPart = nil
+	end
+end
+
+local function updateTargetBeam()
+	local base = state.targetBase
+	local character = LocalPlayer.Character
+	local head = character and character:FindFirstChild("Head")
+	if not state.baseESP or base == nil or base.Parent == nil or head == nil then
+		clearTargetBeam()
+		return
+	end
+	local anchor = anchorsOf(base)
+	if anchor == nil then
+		clearTargetBeam()
+		return
+	end
+	local origin = head.Position
+	local direction = anchor.Position - origin
+	local distance = direction.Magnitude
+	if distance <= 0.5 then
+		clearTargetBeam()
+		return
+	end
+	if targetBeamPart == nil or targetBeamPart.Parent == nil then
+		local part = Instance.new("Part")
+		part.Name = "decay_base_target_beam"
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.CastShadow = false
+		part.Material = Enum.Material.Neon
+		part.Color = ESP_COLORS.enemy
+		part.Transparency = 0.35
+		part.Size = Vector3.new(0.08, 0.08, 1)
+		part.Parent = workspace
+		targetBeamPart = part
+	end
+	targetBeamPart.Size = Vector3.new(0.08, 0.08, distance)
+	targetBeamPart.CFrame = CFrame.lookAt(origin + direction * 0.5, anchor.Position)
 end
 
 -- scientist / bandit folders only: never walk a whole monument (too many parts)
@@ -3903,6 +4158,8 @@ end
 refreshLootTab()
 
 -- Raid tab -------------------------------------------------------------------
+local RaidUI = {}
+local function buildRaidTab()
 raidLootTab:AddLabel({
 	Name = "RaidHeader",
 	Bold = true,
@@ -3913,6 +4170,95 @@ local raidBase = nil
 local raidBox = nil
 local refreshRaidLootTab
 local refreshRaidFilterGrid
+
+raidLootTab:AddToggle({
+	Name = "Base Claim ESP (range + materials)",
+	Default = false,
+	Callback = function(value)
+		state.baseESP = value
+		if value then
+			buildBaseEsp()
+			updateTargetBeam()
+		else
+			clearBaseEsp()
+			clearTargetBeam()
+		end
+	end,
+})
+
+local baseFilterChips = raidLootTab:AddChipRow({
+	Title = "Base filter (any selected material / crates)",
+	Options = { "HQM", "Metal", "Stone", "Wood", "Crates" },
+	OnClick = function(_, _, selectedSet)
+		state.baseFilter = {}
+		for name, on in pairs(selectedSet) do
+			if on then
+				state.baseFilter[name] = true
+			end
+		end
+		refreshRaidLootTab()
+		buildBaseEsp()
+	end,
+})
+raidLootTab:AddToggle({
+	Name = "Base filter: require all selected",
+	Default = false,
+	Callback = function(value)
+		state.baseFilterAll = value
+		refreshRaidLootTab()
+		buildBaseEsp()
+	end,
+})
+raidLootTab:AddButton({
+	Name = "Clear base filter",
+	Callback = function()
+		state.baseFilter = {}
+		baseFilterChips.SetSelected({})
+		refreshRaidLootTab()
+		buildBaseEsp()
+	end,
+})
+raidLootTab:AddButton({
+	Name = "Next nearest base target",
+	Callback = function()
+		local rows = baseClaimRows()
+		local bases = {}
+		for _, row in ipairs(rows) do
+			if row.Data ~= nil then
+				table.insert(bases, row.Data)
+			end
+		end
+		if #bases == 0 then
+			return
+		end
+		local nextBase = bases[1]
+		if state.targetBase ~= nil then
+			for index, base in ipairs(bases) do
+				if base == state.targetBase then
+					nextBase = bases[(index % #bases) + 1]
+					break
+				end
+			end
+		end
+		state.targetBase = nextBase
+		raidBase = nextBase
+		raidBox = nil
+		refreshRaidLootTab()
+		buildBaseEsp()
+		updateTargetBeam()
+	end,
+})
+raidLootTab:AddButton({
+	Name = "Clear base target",
+	Callback = function()
+		state.targetBase = nil
+		raidBase = nil
+		raidBox = nil
+		refreshRaidLootTab()
+		buildBaseEsp()
+		clearTargetBeam()
+	end,
+})
 
 raidLootTab:AddToggle({
 	Name = "Raid ESP (all storage / loot in map)",
@@ -4029,8 +4375,11 @@ local raidBaseList = raidLootTab:AddList({
 	OnClick = function(row)
 		if row and row.Data then
 			raidBase = row.Data
+			state.targetBase = row.Data
 			raidBox = nil
 			refreshRaidLootTab()
+			buildBaseEsp()
+			updateTargetBeam()
 		end
 	end,
 })
@@ -4076,7 +4425,8 @@ refreshRaidLootTab = function()
 	local anchor = anchorsOf(raidBase)
 	local distance = origin and anchor and (anchor.Position - origin).Magnitude or 0
 	local id = readNumber(raidBase, "Id")
-	raidTargetLabel.Set("Target: Base Claim" .. (id and (" #" .. math.floor(id)) or "") .. " · " .. math.floor(distance) .. "m")
+	local info = baseInfo(raidBase)
+	raidTargetLabel.Set("★ Target: Base Claim" .. (id and (" #" .. math.floor(id)) or "") .. " · " .. math.floor(distance) .. "m · " .. baseInfoBits(info))
 	raidBaseInfo.SetRows(baseContentRows(raidBase))
 
 	local boxes = raidBoxes(raidBase)
@@ -4112,6 +4462,11 @@ end
 
 refreshRaidFilterGrid()
 refreshRaidLootTab()
+
+RaidUI.refresh = refreshRaidLootTab
+end
+
+buildRaidTab()
 
 -- Data tab --------------------------------------------------------------------
 local function buildDataTab()
@@ -4737,6 +5092,8 @@ local function Unload()
 	pcall(clearAllHeldModels)
 	pcall(clearAllLosRays)
 	pcall(clearRaidEsp)
+	pcall(clearBaseEsp)
+	pcall(clearTargetBeam)
 	pcall(steadyAimOff)
 	if state.perf then
 		pcall(setPerformance, false)
@@ -4926,6 +5283,7 @@ track(RunService.Heartbeat:Connect(function(dt)
 	if losAccumulator >= 0.2 then
 		losAccumulator = 0
 		updateLosRays()
+		updateTargetBeam()
 	end
 
 	-- intel HUDs ~2 Hz
@@ -5026,6 +5384,12 @@ track(RunService.Heartbeat:Connect(function(dt)
 			clearRaidEsp()
 		end
 
+		if state.baseESP then
+			buildBaseEsp()
+		else
+			clearBaseEsp()
+		end
+
 		local activeName = window and window.ActiveTab and window.ActiveTab.Name or nil
 		if activeName == "Items" then
 			refreshItemsTab()
@@ -5038,7 +5402,9 @@ track(RunService.Heartbeat:Connect(function(dt)
 			lootContainerList.SetRows(lootContainerRows())
 			lootDropList.SetRows(lootDropRows())
 		elseif activeName == "Raid" then
-			refreshRaidLootTab()
+			if RaidUI.refresh then
+				RaidUI.refresh()
+			end
 		end
 	end
 
