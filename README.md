@@ -12,14 +12,15 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 | ไฟล์ | หน้าที่ |
 |---|---|
 | `fusion-0.3-bundle.lua` | Fusion **0.3** (`v0.3-beta`, commit `77e6035`) bundle ไฟล์เดียว คืนค่าเป็นตาราง `Fusion` |
-| `ui_lib.lua` | UI library บน Fusion 0.3 (scoped): window B2 pill tabs, C3 cards, S1 slider, T1 toggle, O1 accordion, F2, animations — คืน `Library` |
-| `main.lua` | client script: Visuals + Combat, guard `getgenv()`, `Unload()` |
-| `bootstrap.lua` | entry point เดียว: ดึง Fusion bundle แล้วโหลด `ui_lib.lua` + `main.lua` |
+| `ui_lib.lua` | UI library บน Fusion 0.3 (Linear / Raycast Precision): B1 sidebar, C1 cards, T1 toggle, S1 slider, O1 accordion, A4/F2, quick search, keybind pill, toasts — คืน `Library` |
+| `gamedata.lua` | data layer (อ่านอย่างเดียว): ItemData / LootSettings / structure HP / raid math / inventory counts — คืน `GameData` |
+| `main.lua` | client script: Visuals / Combat / Intel / World / Data / Utility, guard `getgenv()`, `Unload()` |
+| `bootstrap.lua` | entry point เดียว: ดึง Fusion bundle แล้วโหลด `datafeed.lua` + `gamedata.lua` + `ui_lib.lua` + `main.lua` |
 
 ## ฟีเจอร์
 
 **Visuals**
-- Player ESP (ชื่อ / ระยะ / HP, RichText, team color)
+- Player ESP (ชื่อ / ระยะ / HP, RichText, team color, **DOWN** เมื่อ wounded)
 - Player Outline (Highlight: outline อย่างเดียว, AlwaysOnTop, เฉพาะ player)
 - Sleeper ESP / Body Bag ESP / Loot ESP (crate, barrel, supply drop)
 - Fullbright
@@ -28,28 +29,36 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 - Aimbot (FOV, smoothing, team check, visible check ผ่าน raycast)
 - Aim part (Head / UpperTorso / LowerTorso / HumanoidRootPart)
 - FOV circle
+- **Skip wounded** (ไม่ล็อกเป้าคนที่ downed)
+- **Target priority**: Crosshair / Lowest HP / Closest
+- แก้ team check: `CustomTeam.Value == 0` = ไม่มีทีม (เดิมนับเป็นทีมเดียวกัน ทำให้ไม่ยิงคน solo)
 
 **Intel**
-- Radar (self-centred, หันตามกล้อง, เห็นเพื่อน/ศัตรู/supply drop/locked crate)
-- Team HUD (ชื่อ, leader, alive/down, ระยะ)
+- Radar (self-centred, หันตามกล้อง, เห็นเพื่อน/ศัตรู/supply drop/locked crate/**patrol heli**)
+- Players HUD (ชื่อ, T#/solo, ระยะ, DOWN, จำนวน blueprint)
 - Survival HUD (Health, Hunger, Water, Bleeding, PlayTime, Strikes)
-- Trackers (Supply Drop, Heli Crash, Locked Crate + timer/ตำแหน่ง)
-- Nearest Base scan (ระยะ, lock, authorized, จำนวน structure, วัสดุที่กำลัง decay)
+- Trackers (Supply Drop, Heli Crash, **Patrol Heli สด + heading**, Locked Crate + timer/ตำแหน่ง)
+- Nearest Base scan 2.0: owner/auth, **Health / TC range / upkeep left / upkeep rate / structures แยกวัสดุ / auto turret (TurretState) / traps / doors locked / decaying**
 
 **World**
-- Structure ESP (crate / wall / floor / door / turret / furnace … พร้อมวัสดุ) + ตารางนับตามชนิด
+- Structure ESP 2.0 (ชื่อ + วัสดุ + HP/max + owner + decay timer + DMG, **อ่าน `Health`/`Upgrade`/`OwnerId`/`DestroyTimer`/`RecentlyDamagedUntil`**) + ตารางจัดกลุ่มตามชนิด/วัสดุ
 - Resource ESP (Metal/Stone/Sulfur Ore, Tree, Wood, Cloth, Mushrooms + stage/HP/amount)
-- NPC / Animal ESP (Bear, Scientist, Bandit + HP)
+- NPC / Animal ESP (Bear, Scientist, Bandit + HP + **corpse HarvestLeft**)
 - Vehicle ESP (Boat)
+
+**Data (แท็บใหม่)**
+- **Raid calculator**: เลือกวัสดุ (Twig/Wood/Stone/Metal/HQM) → จำนวน C4 / Dynamite / Rocket + ต้นทุน sulfur จากสูตร Gunpowder + จำนวน hit ของเครื่องมือ (soft/hard) จาก `StructureDamage`
+- **Item / recipe browser**: filter หมวด + page, คลิกแถวดูสูตร/เวลา/workbench/research/recycle/stats + "Craftable now" จาก inventory จริง (Inventory/Hotbar/BackpackItems) + ส่วนที่ขาด
+- **Research tree**: Tier 1/2 จาก `ItemData.TechTree1/2` + ResearchCost + สถานะวิจัยแล้ว (จาก `Player.Blueprints`)
+- **Loot database**: โอกาส/จำนวนต่อ container จาก `LootSettings.LootTables`; monuments พร้อม crate/keycard/ระยะ
 
 **Utility**
 - Performance pack (ตัด fog / particle / smoke / fire / trail)
 - FPS / Ping / Clock overlay
-- Item values (อ่าน `ReplicatedStorage.ItemData`)
-- Blueprints list (จาก `Player.Blueprints`)
+- Dump feed (decayfeed v1) + Data status
 
 ไม่รวม movement (speed/jump/fly) ตามที่ตกลง — เลี่ยง anti-cheat
-ทุกอย่างเป็น client-side ไม่มีการยิง remote ของเกม
+ทุกอย่างเป็น client-side ไม่มีการยิง remote ของเกม (อ่าน ModuleScript/instance ที่ replicate มาอยู่แล้ว; `ItemData` ถูก require แบบ lazy เมื่อเปิดแท็บ Data ครั้งแรก และใช้ cache เดียวกับเกม)
 
 ## URL ที่ใช้ได้ทันที
 
@@ -66,7 +75,7 @@ https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/fusio
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/bootstrap.lua"))()
 ```
 
-`bootstrap.lua` เซ็ต `getgenv().Fusion` และโหลด `ui_lib.lua` + `main.lua` ให้อัตโนมัติ คืนค่า `{ Fusion, UI, base, version }`
+`bootstrap.lua` เซ็ต `getgenv().Fusion` และโหลด `datafeed.lua` / `gamedata.lua` / `ui_lib.lua` / `main.lua` ให้อัตโนมัติ คืนค่า `{ Fusion, UI, Feed, GameData, base, version }`
 
 หรือรัน `main.lua` ตรง ๆ (มันโหลด `ui_lib.lua` จาก Raw เอง):
 
@@ -74,7 +83,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/Yangkai1545/decay-loa
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/main.lua"))()
 ```
 
-ปุ่ม **F2** เปิด/ปิดหน้าต่าง, ปุ่ม `x` มุมขวาบน = `Unload()` เต็มรูปแบบ
+ปุ่ม **F2** เปิด/ปิดหน้าต่าง (เปลี่ยนปุ่มได้จาก keybind pill `[ F2 ]` บน header), ปุ่ม `x` มุมขวาบน = `Unload()` เต็มรูปแบบ
 
 ## อัปเดตไฟล์
 
@@ -89,12 +98,40 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 
 ## หมายเหตุ
 
-- ไอคอนเป็น **Lucide** asset ID (ตรวจทุกตัวผ่าน `thumbnails.roblox.com` แล้ว state = Completed และภาพเป็นสีขาวล้วน จึงย้อมสีด้วย `ImageColor3` ได้): header, ปุ่ม minimize/expand/close, chevron ของ accordion, ปุ่ม slider, tab (Eye / Crosshair), ปุ่ม action
+- ไอคอนเป็น **Lucide** asset ID (ตรวจทุกตัวผ่าน `thumbnails.roblox.com` แล้ว state = Completed และภาพเป็นสีขาวล้วน จึงย้อมสีด้วย `ImageColor3` ได้): header, ปุ่ม minimize/expand/close, chevron ของ accordion, ปุ่ม slider, tab, ปุ่ม action
+- UI ใช้ **Linear / Raycast Precision** ตาม skill `roblox-fusion-linear-ui` (THEME / MOTION / B1 sidebar / C1 cards / T1 / S1 / O1 / A4+F2 / quick search / keybind pill / toast)
 - Fusion 0.3 ถอด `StateObject:get()` ออกแล้ว — โค้ดอ่านค่าผ่าน `Fusion.peek`
 - bundle แปลง `require(script.*)` / `require(Package.*)` เป็น `__require("Path")` ทั้งหมด จึงรันได้ใน `loadstring` ที่ `script` เป็น `nil`
-- ยังไม่ได้ทดสอบใน Roblox client จริง: ที่ทดสอบคือ compile (Luau), รัน `CreateWindow`/ทุก component ด้วย mock runtime, และรัน `main.lua` ทั้งไฟล์บน mock game tree (คลิกเปิดทุก toggle → tick heartbeat 4 รอบ → `Unload`) โดยไม่มี error
+- **ยังไม่ได้ทดสอบใน Roblox client จริง** — ที่ทดสอบคือ compile (luau-compile), `gamedata` unit tests, UI smoke (สร้าง window ทุกแท็บ + Data tab + heartbeat + toggle ESP + unload บน mock datamodel) และ decayfeed suite
 - Fusion เป็น MIT license — © 2023 Elttob (<https://github.com/Elttob/Fusion>)
 - RemoteSpy ไม่ได้อยู่ใน repo นี้แล้ว — แยกไปอยู่ที่ `C:\decay\remotespy\` (เครื่องมือเดี่ยว ใช้ F3 ไม่ชนกับ client)
+
+---
+
+## Data layer (gamedata.lua)
+
+`gamedata.lua` เป็นชั้นข้อมูลอ่านอย่างเดียวสำหรับแท็บ **Data** (โหลดโดย `bootstrap.lua`, expose ที่ `getgenv().DecayGameData`):
+
+| ข้อมูล | ที่มา (ดัมป์ run_20261206_011041, place 97393041934796, 2026-12-06 01:19) |
+|---|---|
+| Items / recipes / research / explosive stats | `ReplicatedStorage.ItemData` (`scripts/ReplicatedStorage/0110_ItemData.luau`) |
+| Loot tables + monuments | `ReplicatedStorage.LootSettings` (`0147_LootSettings.luau`) |
+| Structure HP (Twig 25 / Wood 250 / Stone 500 / Metal 1000 / HQM 2000) | `ReplicatedStorage.Structures` (`0163_Structures.luau`) — mirror เป็นตาราง 5 ค่า |
+| TC range | Base Claim `System.Top/Bot` (`0164_TC.luau`) |
+| Heli / turret / wounded | attributes `HeliActive/HeliPosition/HeliHeading`, `TurretState`, `Wounded` (`0970_HeliMap.luau`, `0198_AutoTurretClient.luau`, `1011_Unified.luau`) |
+| Inventory counts | `PlayerGui.Inventory` slot `ItemName/Amount` (`0132_LocalInventoryModule.luau`, `0160_SharedInventoryModule.luau`) |
+
+- `ItemData`/`LootSettings` ถูก `require` แบบ lazy เมื่อกด **Load item / loot data** ครั้งแรก และ cache ไว้ — ไม่มีการยิง remote ของเกม (module ใช้ cache เดียวกับที่เกมโหลดตอน boot)
+- ถ้าโมดูลโหลดไม่ได้ การ์ดจะขึ้น `ItemData unavailable` แต่ฟีเจอร์อื่นยังทำงาน
+- **ข้อจำกัด**: ตาราง HP 5 ค่าอยู่ในโค้ด (mirror จาก `Structures`) — ถ้าเกมอัปเดตค่านี้ต้องแก้ตาม; Inventory อ่านได้เฉพาะของที่ถืออยู่ (ไม่รวม storage ที่ไม่ได้เปิด)
+
+### Tests
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tests\run_gamedata_test.ps1   # 98 checks
+powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 47 checks (mock datamodel)
+powershell -ExecutionPolicy Bypass -File tests\run_feed_test.ps1       # 44 checks
+```
 
 ---
 
@@ -106,11 +143,11 @@ The client is also the consumer of the workspace dump bus, so a dump finished by
 | File | Role |
 |---|---|
 | `datafeed.lua` | the bus: publish / rescan / unseen / onChanged, plus `decayfeed/index.tsv` persistence. Exposed as `getgenv().DecayFeed`, loaded by `bootstrap.lua` before `main.lua` |
-| `main.lua` | Utility tab: "Dump feed" card (newest first, `+` = unseen), a notice banner when something new arrives, "Refresh dump feed" and "Mark dump feed seen" buttons |
+| `main.lua` | Utility tab: "Dump feed" card (newest first, `+` = unseen), toast (`Window:Notify`) when something new arrives, "Refresh dump feed" and "Mark dump feed seen" buttons |
 
 - also watches its own `decayfeed/index.tsv` every 5 s, so a dump made in an earlier session (or by a PC tool) is reported on the next boot
 - without `writefile` the bus still runs in memory for the current session
-- test: `powershell -File tests\run_feed_test.ps1` (29 checks, luau CLI, no Roblox needed)
+- test: `powershell -File tests\run_feed_test.ps1` (44 checks, luau CLI, no Roblox needed)
 ### Where the data comes from
 
 `datafeed.lua` also answers "where is the dump data". `Feed.locate()` walks a

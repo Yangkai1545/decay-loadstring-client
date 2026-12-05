@@ -1,0 +1,703 @@
+--!nonstrict
+--[[
+	decayclient -- gamedata.lua
+	Data layer behind the Intel / Raid / Items cards.
+
+	Everything here is READ-ONLY and comes from things the client already has:
+	  * ReplicatedStorage.ItemData      (items, recipes, research, explosive stats)
+	  * ReplicatedStorage.LootSettings  (monument + container loot tables)
+	  * workspace.GeneratedMonuments    (positions for the monument list)
+	  * LocalPlayer.PlayerGui.Inventory (carried items: Slot.ItemName / Slot.Amount)
+
+	No game remote is fired by this module. Requiring ItemData reuses the module
+	the game itself already loaded at boot (InventoryScript requires it).
+
+	Source snapshot: decay-dump run_20261206_011041 (place 97393041934796,
+	captured 2026-12-06 01:19): scripts/ReplicatedStorage/0110_ItemData.luau,
+	0147_LootSettings.luau, 0163_Structures.luau, 0164_TC.luau.
+]]
+
+local GameData = {}
+GameData.VERSION = 1
+
+-- HP per material, from ReplicatedStorage.Structures (0163_Structures.luau:
+-- StructureHealth = { Twig = 25, Wood = 250, Stone = 500, Metal = 1000,
+--                     ["High Quality Metal"] = 2000 })
+GameData.STRUCTURE_HEALTH = {
+	Twig = 25,
+	Wood = 250,
+	Stone = 500,
+	Metal = 1000,
+	["High Quality Metal"] = 2000,
+}
+
+-- LootTables keys from 0147_LootSettings.luau (fallback if the module is missing)
+GameData.LOOT_CONTAINERS = {
+	"Barrel",
+	"FuelBarrel",
+	"Crate",
+	"HelicopterCrate",
+	"MilitaryCrate",
+	"FoodCrate",
+	"RoadScientist",
+	"MonumentScientist",
+}
+
+local cache = {
+	items = nil,
+	itemsErr = nil,
+	loot = nil,
+	lootErr = nil,
+	names = nil,
+}
+
+local function service(name)
+	local ok, result = pcall(function()
+		return game:GetService(name)
+	end)
+	if ok then
+		return result
+	end
+	return nil
+end
+
+local function requireModule(name)
+	local replicated = service("ReplicatedStorage")
+	local module = replicated and replicated:FindFirstChild(name)
+	if module == nil then
+		return nil, name .. " not found in ReplicatedStorage"
+	end
+	local ok, data = pcall(require, module)
+	if not ok then
+		return nil, name .. " require failed: " .. tostring(data)
+	end
+	if type(data) ~= "table" then
+		return nil, name .. " did not return a table"
+	end
+	return data
+end
+
+local function valueOf(instance, name)
+	if instance == nil then
+		return nil
+	end
+	local child = instance:FindFirstChild(name)
+	if child == nil then
+		child = instance:FindFirstChild(name, true)
+	end
+	if child and child:IsA("ValueBase") then
+		return child.Value
+	end
+	return nil
+end
+
+-- server time is queried per structure; cache it briefly (0.5 s)
+local serverNowCache = { at = 0, value = nil }
+local function serverNow()
+	local now = os.clock()
+	if serverNowCache.value ~= nil and now - serverNowCache.at < 0.5 then
+		return serverNowCache.value
+	end
+	local workspace_ = service("Workspace")
+	local value = nil
+	if workspace_ then
+		local ok, result = pcall(function()
+			return workspace_:GetServerTimeNow()
+		end)
+		if ok and type(result) == "number" then
+			value = result
+		end
+	end
+	serverNowCache.at = now
+	serverNowCache.value = value
+	return value
+end
+
+local function attributeOf(instance, name)
+	if instance == nil then
+		return nil
+	end
+	local ok, value = pcall(function()
+		return instance:GetAttribute(name)
+	end)
+	if ok then
+		return value
+	end
+	return nil
+end
+
+function GameData.reset()
+	cache.items = nil
+	cache.itemsErr = nil
+	cache.loot = nil
+	cache.lootErr = nil
+	cache.names = nil
+end
+
+-- modules ---------------------------------------------------------------------
+
+function GameData.itemData(force)
+	if cache.items and not force then
+		return cache.items
+	end
+	if cache.itemsErr and not force then
+		return nil, cache.itemsErr
+	end
+	local data, err = requireModule("ItemData")
+	if type(data) == "table" and type(data.Items) == "table" then
+		cache.items = data
+		cache.itemsErr = nil
+		return data
+	end
+	cache.itemsErr = tostring(err or "ItemData has no Items table")
+	return nil, cache.itemsErr
+end
+
+function GameData.items()
+	local data = GameData.itemData()
+	return data and data.Items or nil
+end
+
+function GameData.getItem(name)
+	local items = GameData.items()
+	return items and items[name] or nil
+end
+
+function GameData.itemNames()
+	if cache.names then
+		return cache.names
+	end
+	local items = GameData.items()
+	if items == nil then
+		return {}
+	end
+	local names = {}
+	for name in pairs(items) do
+		table.insert(names, name)
+	end
+	table.sort(names)
+	cache.names = names
+	return names
+end
+
+function GameData.lootSettings(force)
+	if cache.loot and not force then
+		return cache.loot
+	end
+	if cache.lootErr and not force then
+		return nil, cache.lootErr
+	end
+	local data, err = requireModule("LootSettings")
+	if type(data) == "table" then
+		cache.loot = data
+		cache.lootErr = nil
+		return data
+	end
+	cache.lootErr = tostring(err or "LootSettings is not a table")
+	return nil, cache.lootErr
+end
+
+-- materials / structure health ------------------------------------------------
+
+function GameData.materialName(value)
+	local text = tostring(value or "")
+	local key = text:lower():gsub("[%s_%-]", "")
+	if key == "twig" then
+		return "Twig"
+	elseif key == "wood" then
+		return "Wood"
+	elseif key == "stone" then
+		return "Stone"
+	elseif key == "metal" then
+		return "Metal"
+	elseif key == "highqualitymetal" or key == "highqualitymetalbar" or key == "hqm" then
+		return "High Quality Metal"
+	end
+	return text ~= "" and text or nil
+end
+
+function GameData.structureHP(value)
+	local material = GameData.materialName(value)
+	return material and GameData.STRUCTURE_HEALTH[material] or nil
+end
+
+function GameData.structureInfo(instance)
+	if instance == nil then
+		return nil
+	end
+	local material = GameData.materialName(valueOf(instance, "Upgrade"))
+	local health = valueOf(instance, "Health")
+	if type(health) ~= "number" then
+		health = nil
+	end
+	local destroyTimer = valueOf(instance, "DestroyTimer")
+	local stability = valueOf(instance, "Stability")
+	local ownerId = valueOf(instance, "OwnerId")
+	local locked = valueOf(instance, "IsLocked")
+	local hasLock = valueOf(instance, "HasLock")
+	local damagedUntil = attributeOf(instance, "RecentlyDamagedUntil")
+	local damaged = false
+	if type(damagedUntil) == "number" then
+		local now = serverNow()
+		if now == nil then
+			now = os.clock()
+		end
+		damaged = damagedUntil > now
+	end
+	return {
+		Material = material,
+		Health = health,
+		Max = material and GameData.STRUCTURE_HEALTH[material] or nil,
+		DestroyTimer = type(destroyTimer) == "number" and destroyTimer or nil,
+		Stability = type(stability) == "number" and stability or nil,
+		OwnerId = type(ownerId) == "number" and ownerId or nil,
+		Locked = locked == true,
+		HasLock = hasLock == true,
+		RecentlyDamaged = damaged,
+	}
+end
+
+-- recipes / crafting -----------------------------------------------------------
+
+function GameData.recipeOf(name)
+	local item = GameData.getItem(name)
+	if item == nil then
+		return nil
+	end
+	local craft = {}
+	for _, row in ipairs(type(item.Crafting) == "table" and item.Crafting or {}) do
+		if type(row) == "table" and type(row.Item) == "string" then
+			table.insert(craft, { Item = row.Item, Amount = tonumber(row.Amount) or 0 })
+		end
+	end
+	local recycle = {}
+	for _, row in ipairs(type(item.Recycle) == "table" and item.Recycle or {}) do
+		if type(row) == "table" and type(row.Item) == "string" then
+			table.insert(recycle, { Item = row.Item, Amount = tonumber(row.Amount) or 0 })
+		end
+	end
+	return {
+		Name = name,
+		Item = item,
+		Type = item.Type,
+		Category = item.CraftingCategory or item.Type,
+		Craft = craft,
+		Recycle = recycle,
+		CraftAmount = math.max(1, tonumber(item.CraftAmount) or 1),
+		Time = tonumber(item.CraftingTime),
+		Workbench = tonumber(item.WorkbenchLevel),
+		Research = tonumber(item.ResearchCost),
+		Description = item.Description,
+		MaxStack = tonumber(item.MaxStack),
+	}
+end
+
+-- unit cost of an item in base materials (recursive, e.g. C4 -> Gunpowder ->
+-- Sulfur + Charcoal; 10 Gunpowder per craft, so 1 unit = 2 Sulfur + 2 Charcoal)
+local function unitCost(items, name, seen)
+	local item = items[name]
+	seen = seen or {}
+	if item == nil or type(item.Crafting) ~= "table" or #item.Crafting == 0 or seen[name] then
+		return { [name] = 1 }
+	end
+	seen[name] = true
+	local total = {}
+	local yields = math.max(1, tonumber(item.CraftAmount) or 1)
+	for _, row in ipairs(item.Crafting) do
+		if type(row) == "table" and type(row.Item) == "string" then
+			local child = unitCost(items, row.Item, seen)
+			local amount = tonumber(row.Amount) or 0
+			for key, value in pairs(child) do
+				total[key] = (total[key] or 0) + value * amount
+			end
+		end
+	end
+	seen[name] = nil
+	for key, value in pairs(total) do
+		total[key] = value / yields
+	end
+	return total
+end
+
+function GameData.unitCost(name)
+	local items = GameData.items()
+	if items == nil or items[name] == nil then
+		return nil
+	end
+	return unitCost(items, name)
+end
+
+function GameData.craftCost(name, count)
+	local unit = GameData.unitCost(name)
+	if unit == nil then
+		return nil
+	end
+	local total = {}
+	for key, value in pairs(unit) do
+		total[key] = math.ceil(value * (count or 1) - 1e-9)
+	end
+	return total
+end
+
+function GameData.inventory(playerGui)
+	local counts, slots = {}, {}
+	if playerGui == nil then
+		return { Counts = counts, Slots = slots }
+	end
+	local screen = playerGui:FindFirstChild("Inventory")
+	if screen == nil then
+		return { Counts = counts, Slots = slots }
+	end
+	local seen = {}
+	for _, containerName in ipairs({ "Inventory", "Hotbar", "BackpackItems", "Armor" }) do
+		local container = screen:FindFirstChild(containerName)
+		if container then
+			for _, child in ipairs(container:GetDescendants()) do
+				if not seen[child] and string.match(child.Name, "^Slot%d+$") then
+					local itemName = child:FindFirstChild("ItemName")
+					local amount = child:FindFirstChild("Amount")
+					if itemName and itemName:IsA("ValueBase") and amount and amount:IsA("ValueBase") then
+						local name = tostring(itemName.Value)
+						local count = math.floor(tonumber(amount.Value) or 0)
+						if name ~= "" and count > 0 then
+							seen[child] = true
+							counts[name] = (counts[name] or 0) + count
+							table.insert(slots, { Name = name, Amount = count, Slot = child.Name })
+						end
+					end
+				end
+			end
+		end
+	end
+	return { Counts = counts, Slots = slots }
+end
+
+function GameData.canCraft(name, counts)
+	local recipe = GameData.recipeOf(name)
+	if recipe == nil or #recipe.Craft == 0 then
+		return nil
+	end
+	counts = counts or {}
+	local missing = {}
+	local crafts = nil
+	for _, row in ipairs(recipe.Craft) do
+		local have = counts[row.Item] or 0
+		if have < row.Amount then
+			table.insert(missing, { Item = row.Item, Need = row.Amount, Have = have })
+		end
+		local fits = 0
+		if row.Amount > 0 then
+			fits = math.floor(have / row.Amount)
+		end
+		crafts = crafts and math.min(crafts, fits) or fits
+	end
+	crafts = crafts or 0
+	return {
+		Crafts = crafts,
+		Produced = crafts * recipe.CraftAmount,
+		Missing = missing,
+		Ok = #missing == 0,
+		Recipe = recipe,
+	}
+end
+
+-- raid math --------------------------------------------------------------------
+
+function GameData.raid(upgrade)
+	local material = GameData.materialName(upgrade)
+	local hp = material and GameData.STRUCTURE_HEALTH[material] or nil
+	if hp == nil then
+		return nil
+	end
+	local items = GameData.items()
+	local explosives = {}
+	if items then
+		for _, name in ipairs({ "C4", "Dynamite", "Rocket" }) do
+			local item = items[name]
+			local damage = item and tonumber(item.ExplosionDamage)
+			if damage and damage > 0 then
+				local count = math.ceil(hp / damage)
+				local cost = GameData.craftCost(name, count) or {}
+				table.insert(explosives, {
+					Item = name,
+					Damage = damage,
+					Count = count,
+					Cost = cost,
+					Sulfur = cost["Sulfur"],
+				})
+			end
+		end
+	end
+
+	local tools = {}
+	if items then
+		for name, item in pairs(items) do
+			local table_ = type(item.StructureDamage) == "table" and item.StructureDamage[material] or nil
+			if table_ then
+				local soft = tonumber(table_.Softside)
+				local hard = tonumber(table_.Hardside)
+				if (soft and soft > 0) or (hard and hard > 0) then
+					table.insert(tools, {
+						Item = name,
+						Soft = soft,
+						Hard = hard,
+						SoftHits = soft and soft > 0 and math.ceil(hp / soft) or nil,
+						HardHits = hard and hard > 0 and math.ceil(hp / hard) or nil,
+					})
+				end
+			end
+		end
+	end
+	table.sort(tools, function(a, b)
+		local aHits = a.SoftHits or math.huge
+		local bHits = b.SoftHits or math.huge
+		if aHits ~= bHits then
+			return aHits < bHits
+		end
+		return a.Item < b.Item
+	end)
+	return { Material = material, HP = hp, Explosives = explosives, Tools = tools }
+end
+
+-- loot -------------------------------------------------------------------------
+
+function GameData.lootContainers()
+	local loot = GameData.lootSettings()
+	local names = {}
+	if loot and type(loot.LootTables) == "table" then
+		for name in pairs(loot.LootTables) do
+			table.insert(names, name)
+		end
+		table.sort(names)
+	end
+	if #names == 0 then
+		for _, name in ipairs(GameData.LOOT_CONTAINERS) do
+			table.insert(names, name)
+		end
+	end
+	return names
+end
+
+function GameData.lootTable(name)
+	local loot = GameData.lootSettings()
+	local table_ = loot and type(loot.LootTables) == "table" and loot.LootTables[name] or nil
+	if table_ == nil then
+		return nil
+	end
+	local rows = {}
+	for _, row in ipairs(type(table_.LootTable) == "table" and table_.LootTable or {}) do
+		if type(row) == "table" and type(row.Item) == "string" then
+			table.insert(rows, {
+				Item = row.Item,
+				Chance = tonumber(row.Chance) or 0,
+				Min = tonumber(row.MinAmount) or 1,
+				Max = tonumber(row.MaxAmount) or 1,
+			})
+		end
+	end
+	table.sort(rows, function(a, b)
+		if a.Chance ~= b.Chance then
+			return a.Chance > b.Chance
+		end
+		return a.Item < b.Item
+	end)
+	return { Name = name, Rows = rows, Rolls = table_.LootRolls }
+end
+
+function GameData.monuments(origin)
+	local loot = GameData.lootSettings()
+	local defs = loot and type(loot.Monuments) == "table" and loot.Monuments or {}
+	local workspace_ = service("Workspace")
+	local folder = workspace_ and workspace_:FindFirstChild("GeneratedMonuments")
+	local rows = {}
+	if folder then
+		for _, model in ipairs(folder:GetChildren()) do
+			local position = nil
+			local ok, pivot = pcall(function()
+				return model:GetPivot()
+			end)
+			if ok and pivot then
+				position = pivot.Position
+			else
+				local primary = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+				position = primary and primary.Position or nil
+			end
+			local distance = nil
+			if origin and position then
+				distance = (position - origin).Magnitude
+			end
+			table.insert(rows, {
+				Name = model.Name,
+				Info = defs[model.Name],
+				Position = position,
+				Distance = distance,
+			})
+		end
+	end
+	table.sort(rows, function(a, b)
+		if a.Distance and b.Distance and a.Distance ~= b.Distance then
+			return a.Distance < b.Distance
+		end
+		return a.Name < b.Name
+	end)
+	return rows
+end
+
+-- research ---------------------------------------------------------------------
+
+function GameData.techTree()
+	local data = GameData.itemData()
+	if data == nil then
+		return {}
+	end
+	local function tier(list)
+		local out = {}
+		for _, group in ipairs(type(list) == "table" and list or {}) do
+			local items = {}
+			for _, name in ipairs(type(group.Items) == "table" and group.Items or {}) do
+				local item = data.Items[name]
+				table.insert(items, {
+					Name = name,
+					Research = item and tonumber(item.ResearchCost) or nil,
+					Workbench = item and tonumber(item.WorkbenchLevel) or nil,
+				})
+			end
+			table.insert(out, { Name = group.Name, Items = items })
+		end
+		return out
+	end
+	return {
+		Tier1 = tier(data.TechTree1),
+		Tier2 = tier(data.TechTree2),
+	}
+end
+
+function GameData.researched(player)
+	local set = {}
+	if player == nil then
+		return set
+	end
+	local folder = player:FindFirstChild("Blueprints")
+	if folder then
+		for _, child in ipairs(folder:GetChildren()) do
+			set[child.Name] = true
+		end
+	end
+	return set
+end
+
+-- live intel -------------------------------------------------------------------
+
+function GameData.turretState(instance)
+	local state = attributeOf(instance, "TurretState")
+	return type(state) == "string" and state or "Off"
+end
+
+function GameData.heliInfo()
+	local replicated = service("ReplicatedStorage")
+	local heli = replicated and replicated:FindFirstChild("PatrolHeli")
+	if heli == nil then
+		return nil
+	end
+	local active = attributeOf(heli, "HeliActive") == true
+	local position = attributeOf(heli, "HeliPosition")
+	local heading = attributeOf(heli, "HeliHeading")
+	return {
+		Active = active,
+		Position = typeof(position) == "Vector3" and position or nil,
+		Heading = type(heading) == "number" and heading or nil,
+	}
+end
+
+function GameData.baseInsideTC(base, position)
+	if base == nil or position == nil then
+		return nil
+	end
+	local system = base:FindFirstChild("System")
+	local top = system and system:FindFirstChild("Top")
+	local bottom = system and system:FindFirstChild("Bot")
+	if top == nil or bottom == nil then
+		return nil
+	end
+	local topValue, bottomValue = top.Value, bottom.Value
+	if typeof(topValue) ~= "Vector3" or typeof(bottomValue) ~= "Vector3" then
+		return nil
+	end
+	return position.X < topValue.X
+		and position.Z < topValue.Z
+		and position.Y < topValue.Y
+		and position.X > bottomValue.X
+		and position.Z > bottomValue.Z
+		and position.Y > bottomValue.Y
+end
+
+-- players / names --------------------------------------------------------------
+
+function GameData.ownerLabel(userId, players)
+	if type(userId) ~= "number" or userId <= 0 then
+		return nil
+	end
+	players = players or service("Players")
+	if players then
+		local player = players:GetPlayerByUserId(userId)
+		if player then
+			return player.Name
+		end
+		for _, other in ipairs(players:GetPlayers()) do
+			if other.UserId == userId then
+				return other.Name
+			end
+		end
+	end
+	return "uid:" .. tostring(userId)
+end
+
+-- formatting / status ----------------------------------------------------------
+
+function GameData.formatDuration(seconds)
+	local total = math.max(0, math.floor(tonumber(seconds) or 0))
+	local days = total // 86400
+	local hours = (total % 86400) // 3600
+	local minutes = (total % 3600) // 60
+	if days > 0 then
+		return string.format("%dd %dh", days, hours)
+	end
+	if hours > 0 then
+		return string.format("%dh %02dm", hours, minutes)
+	end
+	return string.format("%dm", minutes)
+end
+
+function GameData.peekStatus()
+	local parts = {}
+	if cache.items then
+		local count = 0
+		for _ in pairs(cache.items.Items) do
+			count = count + 1
+		end
+		table.insert(parts, "ItemData " .. count .. " items")
+	else
+		table.insert(parts, cache.itemsErr and "ItemData error" or "ItemData not loaded")
+	end
+	if cache.loot then
+		table.insert(parts, "LootSettings ok")
+	else
+		table.insert(parts, cache.lootErr and "LootSettings error" or "LootSettings not loaded")
+	end
+	return table.concat(parts, " · ")
+end
+
+function GameData.statusText()
+	local _, itemErr = GameData.itemData()
+	local _, lootErr = GameData.lootSettings()
+	local text = GameData.peekStatus()
+	if itemErr then
+		return text .. " · " .. itemErr
+	end
+	if lootErr then
+		return text .. " · " .. lootErr
+	end
+	return text
+end
+
+return GameData

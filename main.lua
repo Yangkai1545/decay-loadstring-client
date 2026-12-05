@@ -32,22 +32,25 @@ if previous and type(previous.Unload) == "function" then
 	pcall(previous.Unload)
 end
 
+-- gamedata module (bootstrap loads it; main degrades gracefully without it) ---
+local GameData = (genv and genv().DecayGameData) or nil
+
 -- theme (mirrors ui_lib.lua) -------------------------------------------------
 local THEME = {
-	TextPrimary = "#F5F5F7",
-	TextMuted = "#8E8E93",
-	AccentBlue = "#0A84FF",
-	AccentGreen = "#34C759",
-	AccentRed = "#FF453A",
+	TextPrimary = "#F4F4F6",
+	TextMuted = "#7E8299",
+	AccentBlue = "#6366F1",
+	AccentGreen = "#22C55E",
+	AccentRed = "#EF4444",
 }
 
 local ESP_COLORS = {
-	ally = Color3.fromHex("#34C759"),
-	enemy = Color3.fromHex("#0A84FF"),
-	danger = Color3.fromHex("#FF453A"),
-	sleeper = Color3.fromRGB(200, 170, 90),
-	body = Color3.fromRGB(170, 90, 90),
-	loot = Color3.fromRGB(120, 190, 255),
+	ally = Color3.fromHex("#22C55E"),
+	enemy = Color3.fromHex("#6366F1"),
+	danger = Color3.fromHex("#EF4444"),
+	sleeper = Color3.fromRGB(180, 184, 204),
+	body = Color3.fromRGB(126, 130, 153),
+	loot = Color3.fromRGB(129, 140, 248),
 }
 
 -- gui host -------------------------------------------------------------------
@@ -106,6 +109,8 @@ local state = {
 	aimTeamCheck = true,
 	aimVisible = true,
 	aimPart = "Head",
+	aimSkipWounded = true,
+	aimPriority = "Crosshair",
 	fovCircle = false,
 	-- intel
 	radar = true,
@@ -133,7 +138,11 @@ end
 local function teamOf(player)
 	local value = player:FindFirstChild("CustomTeam")
 	if value and value:IsA("ValueBase") then
-		return value.Value
+		local team = tonumber(value.Value)
+		-- 0206_HUD.luau: CustomTeam.Value == 0 == no team (not "team zero")
+		if team ~= nil and team ~= 0 then
+			return team
+		end
 	end
 	return nil
 end
@@ -150,6 +159,18 @@ local function sameTeam(player)
 	return mine == theirs
 end
 
+-- display name for a structure material ("High Quality Metal" -> "HQM")
+local function shortMaterial(name)
+	if name == nil then
+		return nil
+	end
+	local text = tostring(name)
+	if text == "High Quality Metal" or text == "HighQualityMetal" then
+		return "HQM"
+	end
+	return text
+end
+
 local function studsBetween(a, b)
 	return math.floor((a - b).Magnitude)
 end
@@ -164,6 +185,18 @@ local function isAlive(player)
 		return false, character
 	end
 	return true, character
+end
+
+-- 1011_Unified.luau / 1005_Blood.luau: wounded (downed) is a character attribute
+local function isWounded(player)
+	local character = player and player.Character
+	if character == nil then
+		return false
+	end
+	local ok, value = pcall(function()
+		return character:GetAttribute("Wounded")
+	end)
+	return ok and value == true
 end
 
 -- ESP: players ---------------------------------------------------------------
@@ -451,26 +484,33 @@ local function findTarget()
 
 	local viewport = camera.ViewportSize
 	local center = Vector2.new(viewport.X / 2, viewport.Y / 2)
-	local best, bestDistance = nil, math.huge
+	local best, bestScore = nil, math.huge
 
 	for _, player in ipairs(Players:GetPlayers()) do
 		if player ~= LocalPlayer then
 			local alive, character = isAlive(player)
 			if alive and character then
-				if not (state.aimTeamCheck and sameTeam(player)) then
+				local skip = state.aimSkipWounded and isWounded(player)
+				if not skip and not (state.aimTeamCheck and sameTeam(player)) then
 					local part = character:FindFirstChild(state.aimPart)
 					if part == nil then
 						part = character:FindFirstChild("Head")
 					end
-					if part then
-						if not state.aimVisible or isVisible(part) then
-							local screen, onScreen = camera:WorldToViewportPoint(part.Position)
-							if onScreen and screen.Z > 0 then
-								local delta = Vector2.new(screen.X, screen.Y) - center
-								local magnitude = delta.Magnitude
-								if magnitude <= state.aimFOV and magnitude < bestDistance then
+					if part and (not state.aimVisible or isVisible(part)) then
+						local screen, onScreen = camera:WorldToViewportPoint(part.Position)
+						if onScreen and screen.Z > 0 then
+							local magnitude = (Vector2.new(screen.X, screen.Y) - center).Magnitude
+							if magnitude <= state.aimFOV then
+								local score = magnitude
+								if state.aimPriority == "Lowest HP" then
+									local humanoid = character:FindFirstChildOfClass("Humanoid")
+									score = humanoid and humanoid.Health or math.huge
+								elseif state.aimPriority == "Closest" then
+									score = (part.Position - camera.CFrame.Position).Magnitude
+								end
+								if score < bestScore then
 									best = part
-									bestDistance = magnitude
+									bestScore = score
 								end
 							end
 						end
@@ -479,7 +519,7 @@ local function findTarget()
 			end
 		end
 	end
-	return best, bestDistance
+	return best, bestScore
 end
 
 local function startAim()
@@ -550,6 +590,32 @@ local function readBool(parent, name)
 		return child.Value
 	end
 	return nil
+end
+
+local function readAttribute(instance, name)
+	if instance == nil then
+		return nil
+	end
+	local ok, value = pcall(function()
+		return instance:GetAttribute(name)
+	end)
+	if ok then
+		return value
+	end
+	return nil
+end
+
+local function numberFolder(parent, name)
+	local folder = parent and parent:FindFirstChild(name)
+	local values = {}
+	if folder then
+		for _, child in ipairs(folder:GetChildren()) do
+			if child:IsA("ValueBase") and type(child.Value) == "number" then
+				values[child.Name] = child.Value
+			end
+		end
+	end
+	return values
 end
 
 local function anchorsOf(instance)
@@ -627,14 +693,14 @@ local function clearWorldEsp(category)
 	end
 end
 
-local function buildWorldEsp(category, names, roots, color, limit, labeler)
+local function buildWorldEsp(category, names, roots, color, limit, labeler, width)
 	clearWorldEsp(category)
 	local targets = nearestNamed(names, roots, limit)
 	for _, entry in ipairs(targets) do
 		local bill = Instance.new("BillboardGui")
 		bill.Name = "decay_" .. category
 		bill.AlwaysOnTop = true
-		bill.Size = UDim2.fromOffset(170, 16)
+		bill.Size = UDim2.fromOffset(width or 170, 16)
 		bill.StudsOffset = Vector3.new(0, 1.7, 0)
 		bill.MaxDistance = 1200
 		bill.LightInfluence = 0
@@ -687,11 +753,11 @@ end
 
 -- intel rows ------------------------------------------------------------------
 local function teamRows()
-	local rows = {}
+	local entries = {}
 	local myRoot = localPosition()
 	for _, player in ipairs(Players:GetPlayers()) do
 		local alive, character = isAlive(player)
-		local same = sameTeam(player)
+		local team = teamOf(player)
 		local distance = nil
 		if myRoot and character then
 			local root = character:FindFirstChild("HumanoidRootPart")
@@ -699,18 +765,43 @@ local function teamRows()
 				distance = math.floor((root.Position - myRoot).Magnitude)
 			end
 		end
+		local wounded = isWounded(player)
+		local blueprints = player:FindFirstChild("Blueprints")
+		local blueprintCount = blueprints and #blueprints:GetChildren() or 0
 		local leader = readBool(player, "Leader")
-		local name = (leader and "* " or "") .. player.Name .. ((player == LocalPlayer) and " (you)" or "")
-		local right = (alive and "alive" or "down") .. (distance and (" | " .. distance .. "m") or "")
-		table.insert(rows, {
-			Left = name,
+		local tag = team ~= nil and ("[T" .. tostring(team) .. "] ") or "[solo] "
+		local right = distance and (distance .. "m") or "?"
+		if wounded then
+			right ..= " · DOWN"
+		elseif blueprintCount > 0 and player ~= LocalPlayer then
+			right ..= " · " .. blueprintCount .. "bp"
+		end
+		if not alive then
+			right ..= " · dead"
+		end
+		table.insert(entries, {
+			Name = (leader and "* " or "") .. tag .. player.Name .. ((player == LocalPlayer) and " (you)" or ""),
 			Right = right,
-			LeftColor = same and ESP_COLORS.ally or Color3.fromHex(THEME.TextPrimary),
+			Same = sameTeam(player),
+			Distance = distance or math.huge,
+			Wounded = wounded,
 		})
 	end
-	table.sort(rows, function(a, b)
-		return a.Left < b.Left
+	table.sort(entries, function(a, b)
+		if a.Distance ~= b.Distance then
+			return a.Distance < b.Distance
+		end
+		return a.Name < b.Name
 	end)
+	local rows = {}
+	for _, entry in ipairs(entries) do
+		table.insert(rows, {
+			Left = entry.Name,
+			Right = entry.Right,
+			LeftColor = entry.Same and ESP_COLORS.ally or Color3.fromHex(THEME.TextPrimary),
+			RightColor = entry.Wounded and Color3.fromHex("#818CF8") or nil,
+		})
+	end
 	return rows
 end
 
@@ -807,6 +898,19 @@ local function trackerRows()
 		add("Heli Crash", crash.Value, ESP_COLORS.danger)
 	end
 
+	-- 0970_HeliMap.luau: the live heli is exposed as attributes on PatrolHeli
+	local heliInfo = GameData and GameData.heliInfo and GameData.heliInfo() or nil
+	if heliInfo and heliInfo.Active then
+		if heliInfo.Position then
+			add("Patrol Heli", heliInfo.Position, ESP_COLORS.danger)
+		else
+			table.insert(rows, { Left = "Patrol Heli", Right = "ACTIVE", RightColor = ESP_COLORS.danger })
+		end
+		if heliInfo.Heading then
+			table.insert(rows, { Left = "Heli heading", Right = string.format("%d°", math.floor(heliInfo.Heading + 0.5)) })
+		end
+	end
+
 	local on, time, active, position = lockedCrateInfo()
 	if active == true then
 		table.insert(rows, { Left = "Locked Crate", Right = "ACTIVE", RightColor = ESP_COLORS.danger })
@@ -851,31 +955,147 @@ local function baseRows()
 	end
 
 	table.insert(rows, { Left = "Base Claim", Right = math.floor(bestDistance) .. "m" })
+
+	local health = readNumber(best, "Health")
+	if health then
+		table.insert(rows, { Left = "Health", Right = math.floor(health) .. " HP" })
+	end
+
 	local locked = readBool(best, "IsLocked")
+	local hasLock = readBool(best, "HasLock")
+	local code = readBool(best, "Code")
+	local security = {}
+	if locked then
+		table.insert(security, "locked")
+	end
+	if hasLock then
+		table.insert(security, "lock")
+	end
+	if code then
+		table.insert(security, "code")
+	end
 	table.insert(rows, {
-		Left = "Locked",
-		Right = locked and "yes" or "no",
+		Left = "Security",
+		Right = #security > 0 and table.concat(security, " · ") or "none",
 		RightColor = locked and ESP_COLORS.ally or ESP_COLORS.danger,
 	})
-	local hasLock = readBool(best, "HasLock")
-	if hasLock ~= nil then
-		table.insert(rows, { Left = "Has lock", Right = hasLock and "yes" or "no" })
-	end
 
 	local authorized = best:FindFirstChild("AuthorizedPlayers")
 	if authorized then
-		table.insert(rows, { Left = "Authorized", Right = tostring(#authorized:GetChildren()) })
-	end
-
-	local structures = best:FindFirstChild("Structures")
-	if structures then
-		local total = 0
-		for _, value in ipairs(structures:GetChildren()) do
+		local names = {}
+		local mine = false
+		for _, value in ipairs(authorized:GetChildren()) do
 			if value:IsA("ValueBase") and type(value.Value) == "number" then
-				total = total + value.Value
+				if value.Value == LocalPlayer.UserId then
+					mine = true
+				end
+				local label = (GameData and GameData.ownerLabel and GameData.ownerLabel(value.Value))
+					or tostring(value.Value)
+				table.insert(names, label)
 			end
 		end
-		table.insert(rows, { Left = "Structures", Right = tostring(total) })
+		table.insert(rows, {
+			Left = "Authorized",
+			Right = mine and "you" or (#names > 0 and table.concat(names, ", ") or "0"),
+			RightColor = mine and ESP_COLORS.ally or nil,
+		})
+	end
+
+	local inside = GameData and GameData.baseInsideTC and GameData.baseInsideTC(best, origin) or nil
+	if inside ~= nil then
+		table.insert(rows, {
+			Left = "In TC range",
+			Right = inside and "yes" or "no",
+			RightColor = inside and ESP_COLORS.ally or ESP_COLORS.danger,
+		})
+	end
+
+	local materialNames = { "Wood", "Stone", "Metal", "HighQualityMetal" }
+	local function materialBits(values)
+		local bits = {}
+		for _, material in ipairs(materialNames) do
+			local value = values[material]
+			if value and value > 0 then
+				local name = shortMaterial(material == "HighQualityMetal" and "High Quality Metal" or material)
+				table.insert(bits, name .. " " .. math.floor(value))
+			end
+		end
+		return bits
+	end
+
+	local structures = numberFolder(best, "Structures")
+	local structureBits = materialBits(structures)
+	if #structureBits > 0 then
+		table.insert(rows, { Left = "Structures", Right = table.concat(structureBits, " · ") })
+	end
+
+	local upkeep = numberFolder(best, "UpkeepRemainder")
+	local upkeepBits = materialBits(upkeep)
+	if #upkeepBits > 0 then
+		table.insert(rows, { Left = "Upkeep left", Right = table.concat(upkeepBits, " · ") })
+	end
+
+	local price = numberFolder(best, "Price")
+	local priceBits = materialBits(price)
+	if #priceBits > 0 then
+		table.insert(rows, { Left = "Upkeep / day", Right = table.concat(priceBits, " · ") })
+	end
+
+	-- defenses inside this claim's TC range (0164_TC.luau: System Top / Bot)
+	local function inThisBase(instance)
+		local anchor = anchorsOf(instance)
+		if anchor == nil then
+			return false
+		end
+		if GameData and GameData.baseInsideTC then
+			local result = GameData.baseInsideTC(best, anchor.Position)
+			if result ~= nil then
+				return result == true
+			end
+		end
+		return true
+	end
+
+	local turretStates = {}
+	local trapCounts = {}
+	local doorCount, lockedDoors = 0, 0
+	for _, child in ipairs(deployables:GetChildren()) do
+		if inThisBase(child) then
+			local name = child.Name
+			if name == "Auto Turret" then
+				local state = (GameData and GameData.turretState and GameData.turretState(child)) or "?"
+				turretStates[state] = (turretStates[state] or 0) + 1
+			elseif name == "Shotgun Trap" or name == "Flame Turret" then
+				trapCounts[name] = (trapCounts[name] or 0) + 1
+			elseif string.find(name, "Door") ~= nil then
+				doorCount += 1
+				if readBool(child, "IsLocked") then
+					lockedDoors += 1
+				end
+			end
+		end
+	end
+
+	local turretTotal = 0
+	for _, count in pairs(turretStates) do
+		turretTotal += count
+	end
+	if turretTotal > 0 then
+		local bits = {}
+		for state, count in pairs(turretStates) do
+			table.insert(bits, count .. " " .. state)
+		end
+		table.sort(bits)
+		table.insert(rows, { Left = "Auto turrets", Right = table.concat(bits, " · ") })
+	end
+	for _, name in ipairs({ "Shotgun Trap", "Flame Turret" }) do
+		local count = trapCounts[name]
+		if count then
+			table.insert(rows, { Left = name .. "s", Right = "x" .. count })
+		end
+	end
+	if doorCount > 0 then
+		table.insert(rows, { Left = "Doors", Right = lockedDoors .. "/" .. doorCount .. " locked" })
 	end
 
 	local decaying = best:FindFirstChild("Decaying")
@@ -883,7 +1103,7 @@ local function baseRows()
 		local parts = {}
 		for _, value in ipairs(decaying:GetChildren()) do
 			if value:IsA("ValueBase") and value.Value == true then
-				table.insert(parts, value.Name)
+				table.insert(parts, shortMaterial(value.Name))
 			end
 		end
 		if #parts > 0 then
@@ -933,6 +1153,10 @@ local function radarMarkers(range)
 	local _, _, _, cratePosition = lockedCrateInfo()
 	if cratePosition then
 		push(cratePosition, ESP_COLORS.danger, 6)
+	end
+	local heliInfo = GameData and GameData.heliInfo and GameData.heliInfo() or nil
+	if heliInfo and heliInfo.Active and heliInfo.Position then
+		push(heliInfo.Position, ESP_COLORS.danger, 7)
 	end
 	return markers
 end
@@ -994,68 +1218,6 @@ local function setPerformance(enabled)
 	end
 end
 
--- item / blueprint data -------------------------------------------------------
-local function itemValueRows()
-	local rows = {}
-	local replicated = game:GetService("ReplicatedStorage")
-	local module = replicated:FindFirstChild("ItemData")
-	if module == nil then
-		return { { Left = "ItemData module missing", Right = "-" } }
-	end
-	local ok, data = pcall(require, module)
-	if not ok or type(data) ~= "table" then
-		return { { Left = "ItemData failed to load", Right = "-" } }
-	end
-
-	local fields = { "Value", "Price", "SellPrice", "Sell", "Worth", "BuyPrice" }
-	local entries = {}
-	for key, entry in pairs(data) do
-		if type(entry) == "table" then
-			local value = nil
-			for _, field in ipairs(fields) do
-				if type(entry[field]) == "number" then
-					value = entry[field]
-					break
-				end
-			end
-			if value then
-				local name = type(entry.Name) == "string" and entry.Name or tostring(key)
-				table.insert(entries, { Name = name, Value = value })
-			end
-		end
-	end
-	table.sort(entries, function(a, b)
-		return a.Value > b.Value
-	end)
-	for index = 1, math.min(#entries, 15) do
-		table.insert(rows, { Left = entries[index].Name, Right = tostring(entries[index].Value) })
-	end
-	if #rows == 0 then
-		table.insert(rows, { Left = "no numeric value fields found", Right = "-" })
-	end
-	return rows
-end
-
-local function blueprintRows()
-	local rows = {}
-	local folder = LocalPlayer:FindFirstChild("Blueprints")
-	if folder then
-		for _, child in ipairs(folder:GetChildren()) do
-			if child:IsA("StringValue") then
-				local text = child.Value ~= "" and child.Value or child.Name
-				table.insert(rows, { Left = text, Right = "" })
-			end
-		end
-	end
-	table.sort(rows, function(a, b)
-		return a.Left < b.Left
-	end)
-	if #rows == 0 then
-		table.insert(rows, { Left = "no blueprints", Right = "-" })
-	end
-	return rows
-end
-
 -- FOV circle ----------------------------------------------------------------
 local fovFrame = Instance.new("Frame")
 fovFrame.Name = "decay_fov"
@@ -1093,7 +1255,7 @@ local overlayFrame = Instance.new("Frame")
 overlayFrame.Name = "decay_overlay"
 overlayFrame.Position = UDim2.fromOffset(12, 12)
 overlayFrame.Size = UDim2.fromOffset(196, 58)
-overlayFrame.BackgroundColor3 = Color3.fromHex("#121214")
+overlayFrame.BackgroundColor3 = Color3.fromHex("#14151B")
 overlayFrame.BackgroundTransparency = 0.25
 overlayFrame.BorderSizePixel = 0
 overlayFrame.Visible = false
@@ -1114,7 +1276,7 @@ overlayLabel.BackgroundTransparency = 1
 overlayLabel.Size = UDim2.fromScale(1, 1)
 overlayLabel.Font = Enum.Font.BuilderSansMedium
 overlayLabel.TextSize = 11
-overlayLabel.TextColor3 = Color3.fromHex("#F5F5F7")
+overlayLabel.TextColor3 = Color3.fromHex("#F4F4F6")
 overlayLabel.TextXAlignment = Enum.TextXAlignment.Left
 overlayLabel.TextYAlignment = Enum.TextYAlignment.Center
 overlayLabel.Text = ""
@@ -1311,6 +1473,23 @@ combat:AddToggle({
 	end,
 })
 
+combat:AddToggle({
+	Name = "Skip wounded (downed)",
+	Default = true,
+	Callback = function(value)
+		state.aimSkipWounded = value
+	end,
+})
+
+combat:AddAccordion({
+	Name = "Target priority",
+	Options = { "Crosshair", "Lowest HP", "Closest" },
+	Default = "Crosshair",
+	Callback = function(value)
+		state.aimPriority = value
+	end,
+})
+
 combat:AddAccordion({
 	Name = "Aim Part",
 	Options = { "Head", "UpperTorso", "LowerTorso", "HumanoidRootPart" },
@@ -1323,6 +1502,7 @@ combat:AddAccordion({
 -- Intel ----------------------------------------------------------------------
 local intel = window:AddTab({ Name = "Intel", Icon = "Map" })
 local world = window:AddTab({ Name = "World", Icon = "Box" })
+local dataTab = window:AddTab({ Name = "Data", Icon = "Activity" })
 local utility = window:AddTab({ Name = "Utility", Icon = "Settings" })
 
 local radar = intel:AddRadar({ Title = "Radar", Size = 200 })
@@ -1351,9 +1531,9 @@ intel:AddSlider({
 	end,
 })
 
-local teamList = intel:AddList({ Title = "Team", MaxRows = 12 })
+local teamList = intel:AddList({ Title = "Players (team · dist · bp)", MaxRows = 14 })
 intel:AddToggle({
-	Name = "Team HUD",
+	Name = "Players HUD (team · dist · bp)",
 	Callback = function(value)
 		state.teamHUD = value
 		if not value then
@@ -1384,7 +1564,7 @@ intel:AddToggle({
 	end,
 })
 
-local baseList = intel:AddList({ Title = "Nearest Base", MaxRows = 8 })
+local baseList = intel:AddList({ Title = "Nearest Base", MaxRows = 16 })
 intel:AddButton({
 	Name = "Scan nearest base",
 	Callback = function()
@@ -1403,7 +1583,105 @@ local function structuresRoot()
 	return root and root:FindFirstChild("Structures")
 end
 
+-- label + grouped list for the upgraded structure ESP (reads Health / Upgrade /
+-- OwnerId / DestroyTimer through gamedata.lua; source: 0163_Structures.luau and
+-- tree/Workspace.md "PlayerBuiltStructures")
+local function structureLabel(instance)
+	local parts = { instance.Name }
+	if GameData and GameData.structureInfo then
+		local ok, info = pcall(GameData.structureInfo, instance)
+		if ok and info then
+			if info.Material then
+				table.insert(parts, "(" .. shortMaterial(info.Material) .. ")")
+			end
+			if info.Health then
+				local text = tostring(math.floor(info.Health))
+				if info.Max then
+					text = text .. "/" .. info.Max
+				end
+				table.insert(parts, text .. "hp")
+			end
+			if info.DestroyTimer and info.DestroyTimer > 0 then
+				table.insert(parts, "decay " .. GameData.formatDuration(info.DestroyTimer))
+			end
+			if info.OwnerId then
+				local owner = GameData.ownerLabel(info.OwnerId)
+				if owner then
+					table.insert(parts, "@" .. owner)
+				end
+			end
+			if info.RecentlyDamaged then
+				table.insert(parts, "DMG")
+			end
+			return table.concat(parts, " ")
+		end
+	end
+	local value = instance:FindFirstChild("Upgrade", true)
+	if value and value:IsA("ValueBase") then
+		table.insert(parts, "(" .. shortMaterial(tostring(value.Value)) .. ")")
+	end
+	return table.concat(parts, " ")
+end
+
+local function structureRows()
+	local groups, order = {}, {}
+	for _, root in ipairs({ structuresRoot(), deployablesRoot() }) do
+		if root then
+			for _, child in ipairs(root:GetChildren()) do
+				if child:IsA("Model") then
+					local info = nil
+					if GameData and GameData.structureInfo then
+						local ok, result = pcall(GameData.structureInfo, child)
+						if ok then
+							info = result
+						end
+					end
+					local material = info and info.Material or "?"
+					local key = child.Name .. "|" .. tostring(material)
+					local group = groups[key]
+					if group == nil then
+						group = { Name = child.Name, Material = material, Count = 0, Damaged = 0, HP = 0, Max = 0 }
+						groups[key] = group
+						table.insert(order, group)
+					end
+					group.Count += 1
+					if info and info.Health and info.Max then
+						group.HP += info.Health
+						group.Max += info.Max
+						if info.Health < info.Max then
+							group.Damaged += 1
+						end
+					end
+				end
+			end
+		end
+	end
+	table.sort(order, function(a, b)
+		if a.Count ~= b.Count then
+			return a.Count > b.Count
+		end
+		return a.Name < b.Name
+	end)
+	local rows = {}
+	for _, group in ipairs(order) do
+		local label = group.Name
+		if group.Material ~= "?" then
+			label ..= " (" .. shortMaterial(group.Material) .. ")"
+		end
+		local right = "x" .. group.Count
+		if group.Damaged > 0 then
+			right ..= " · " .. group.Damaged .. "dmg"
+		end
+		table.insert(rows, { Left = label, Right = right })
+	end
+	if #rows == 0 then
+		table.insert(rows, { Left = "no structures", Right = "-" })
+	end
+	return rows
+end
+
 local STRUCTURE_NAMES = {
+	-- deployables (PlayerBuiltStructures.Deployables)
 	"Wooden Crate",
 	"Locked Crate",
 	"Sleeping Bag",
@@ -1417,22 +1695,33 @@ local STRUCTURE_NAMES = {
 	"Research Table",
 	"Mixing Table",
 	"Shotgun Trap",
+	"Flame Turret",
 	"Wooden Barricade",
-	"Wall",
-	"Frame",
-	"SquareFloor",
-	"SquareRoof",
-	"TriangleFloor",
-	"TriangleRoof",
-	"Doorway",
-	"Window",
-	"HalfWall",
 	"Metal Door",
 	"Armored Door",
 	"Wooden Door",
 	"Garage Door",
 	"High External Stone Wall",
 	"High External Stone Gate",
+	"Trading Window",
+	"Vending Machine",
+	-- structures (PlayerBuiltStructures.Structures; names from tree/Workspace.md
+	-- run_20261206_011041 -- the old "Wall"/"Frame"/"Doorway" names never matched)
+	"Wall1",
+	"Doorway1",
+	"Doorway2",
+	"Frame1",
+	"HalfWall1",
+	"SquareFloor",
+	"SquareRoof",
+	"Stairs1",
+	"Stairs4",
+	"TriangleFloor",
+	"TriangleRoof",
+	"UStairs1",
+	"UStairs2",
+	"UStairs3",
+	"UStairs4",
 }
 
 local RESOURCE_NAMES = { "Metal Ore", "Stone", "Sulfur Ore", "Tree", "Wood", "Cloth", "Mushrooms" }
@@ -1498,6 +1787,474 @@ world:AddToggle({
 	end,
 })
 
+-- Data tab --------------------------------------------------------------------
+-- Raid calculator + item / recipe / research / loot database. Everything is
+-- read from ReplicatedStorage.ItemData and LootSettings through gamedata.lua;
+-- only the structure HP table is mirrored from ReplicatedStorage.Structures.
+local dataStatus = dataTab:AddLabel({
+	Name = "DataStatus",
+	Bold = true,
+	Text = "Data: not loaded — press Load data",
+})
+dataTab:AddLabel({
+	Name = "DataSource",
+	Muted = true,
+	Text = "ItemData · LootSettings (dump run_20261206_011041)",
+})
+
+local RAID_MATERIALS = { "Twig", "Wood", "Stone", "Metal", "High Quality Metal" }
+local ITEM_CATEGORIES = {
+	"All",
+	"Gun",
+	"Ammo",
+	"Tool",
+	"Deployable",
+	"Clothes",
+	"Resource",
+	"Component",
+	"Attachment",
+	"Food",
+	"Drink",
+	"Backpack",
+}
+
+local raidState = { material = "Stone" }
+local recipeState = { category = "All", page = 1, selected = nil, totalPages = 1 }
+local researchState = { tier = "Tier 1" }
+local lootState = { container = nil }
+
+local refreshRaid, refreshRecipes, refreshDetail, refreshResearch
+local refreshCraftable, refreshLoot, loadGameData, buildLootUi
+local lootList, lootAccordion, monumentList
+
+local function inventoryCounts()
+	if GameData == nil then
+		return {}
+	end
+	local gui = LocalPlayer:FindFirstChild("PlayerGui")
+	local ok, inventory = pcall(GameData.inventory, gui)
+	if ok and type(inventory) == "table" and type(inventory.Counts) == "table" then
+		return inventory.Counts
+	end
+	return {}
+end
+
+dataTab:AddButton({
+	Name = "Load item / loot data",
+	Callback = function()
+		loadGameData()
+	end,
+})
+
+dataTab:AddAccordion({
+	Name = "Raid target",
+	Options = RAID_MATERIALS,
+	Default = "Stone",
+	Callback = function(value)
+		raidState.material = value
+		refreshRaid()
+	end,
+})
+
+local raidExplosiveList = dataTab:AddList({ Title = "Raid · explosives", MaxRows = 6 })
+local raidToolList = dataTab:AddList({ Title = "Raid · tool hits", MaxRows = 8 })
+local raidNote = dataTab:AddLabel({ Name = "RaidNote", Text = "Raid: press Load data" })
+
+refreshRaid = function()
+	if GameData == nil then
+		raidExplosiveList.SetRows({ { Left = "gamedata.lua missing", Right = "-" } })
+		raidToolList.SetRows({})
+		raidNote.Set("Raid: gamedata.lua missing")
+		return
+	end
+	local ok, raid = pcall(GameData.raid, raidState.material)
+	if not ok or raid == nil then
+		raidExplosiveList.SetRows({ { Left = "ItemData not loaded", Right = "press Load data" } })
+		raidToolList.SetRows({})
+		raidNote.Set("Raid: ItemData unavailable")
+		return
+	end
+	local rows = {}
+	for _, entry in ipairs(raid.Explosives) do
+		local left = entry.Item .. " x" .. entry.Count
+		if entry.Sulfur then
+			left ..= " — " .. math.ceil(entry.Sulfur) .. " sulfur"
+		end
+		table.insert(rows, {
+			Left = left,
+			Right = entry.Damage .. " dmg",
+			RightColor = ESP_COLORS.loot,
+		})
+	end
+	if #rows == 0 then
+		table.insert(rows, { Left = "no explosive data", Right = "-" })
+	end
+	raidExplosiveList.SetRows(rows)
+
+	local toolRows = {}
+	for _, tool in ipairs(raid.Tools) do
+		local hits = {}
+		if tool.SoftHits then
+			table.insert(hits, "soft " .. tool.SoftHits)
+		end
+		if tool.HardHits then
+			table.insert(hits, "hard " .. tool.HardHits)
+		end
+		table.insert(toolRows, { Left = tool.Item, Right = table.concat(hits, " · ") })
+	end
+	if #toolRows == 0 then
+		table.insert(toolRows, { Left = "no tool data", Right = "-" })
+	end
+	raidToolList.SetRows(toolRows)
+	raidNote.Set(("Raid: %s %d HP · sulfur via Gunpowder recipe"):format(raid.Material, raid.HP))
+end
+
+dataTab:AddAccordion({
+	Name = "Item category",
+	Options = ITEM_CATEGORIES,
+	Default = "All",
+	Callback = function(value)
+		recipeState.category = value
+		recipeState.page = 1
+		refreshRecipes()
+	end,
+})
+
+local recipeList = dataTab:AddList({
+	Title = "Items (click a row)",
+	MaxRows = 10,
+	OnClick = function(row)
+		recipeState.selected = row.Data or row.Left
+		refreshRecipes()
+		refreshDetail()
+	end,
+})
+
+dataTab:AddSlider({
+	Name = "Item page",
+	Min = 1,
+	Max = 20,
+	Step = 1,
+	Default = 1,
+	Callback = function(value)
+		recipeState.page = math.floor(value)
+		refreshRecipes()
+	end,
+})
+
+local recipeDetail = dataTab:AddList({ Title = "Item detail", MaxRows = 16 })
+local craftableList = dataTab:AddList({ Title = "Craftable now (carried)", MaxRows = 10 })
+dataTab:AddButton({
+	Name = "Scan craftable now",
+	Callback = function()
+		refreshCraftable()
+	end,
+})
+
+refreshRecipes = function()
+	if GameData == nil then
+		recipeList.SetRows({ { Left = "gamedata.lua missing", Right = "-" } })
+		return
+	end
+	local items = GameData.items()
+	if items == nil then
+		recipeList.SetRows({ { Left = "ItemData not loaded", Right = "press Load data" } })
+		return
+	end
+	local filtered = {}
+	for _, name in ipairs(GameData.itemNames()) do
+		local item = items[name]
+		if item and (recipeState.category == "All" or item.Type == recipeState.category) then
+			table.insert(filtered, name)
+		end
+	end
+	recipeState.totalPages = math.max(1, math.ceil(#filtered / 10))
+	local page = math.clamp(recipeState.page, 1, recipeState.totalPages)
+	recipeState.page = page
+	local rows = {}
+	local first = (page - 1) * 10 + 1
+	for index = first, math.min(#filtered, first + 9) do
+		local name = filtered[index]
+		local item = items[name]
+		local right = "WB" .. tostring(item.WorkbenchLevel or "-")
+		if item.CraftingTime then
+			right ..= " · " .. math.floor(item.CraftingTime) .. "s"
+		end
+		table.insert(rows, {
+			Left = name,
+			Right = right,
+			Data = name,
+			Selected = name == recipeState.selected,
+		})
+	end
+	if #rows == 0 then
+		table.insert(rows, { Left = "no items in this filter", Right = "-" })
+	end
+	recipeList.SetRows(rows)
+end
+
+refreshDetail = function()
+	if GameData == nil then
+		recipeDetail.SetRows({ { Left = "gamedata.lua missing", Right = "-" } })
+		return
+	end
+	local name = recipeState.selected
+	if name == nil then
+		recipeDetail.SetRows({ { Left = "click an item above", Right = "-" } })
+		return
+	end
+	local recipe = GameData.recipeOf(name)
+	if recipe == nil then
+		recipeDetail.SetRows({ { Left = "unknown item: " .. tostring(name), Right = "-" } })
+		return
+	end
+	local rows = {
+		{
+			Left = tostring(recipe.Type or "?") .. " · " .. tostring(recipe.Category or "?"),
+			Right = recipe.Workbench and ("WB " .. recipe.Workbench) or "",
+		},
+	}
+	if recipe.Time then
+		table.insert(rows, { Left = "Craft time", Right = math.floor(recipe.Time) .. "s" })
+	end
+	table.insert(rows, { Left = "Yields", Right = "x" .. recipe.CraftAmount })
+	if recipe.Research then
+		local researched = GameData.researched(LocalPlayer)[name] == true
+		table.insert(rows, {
+			Left = "Research",
+			Right = recipe.Research .. " scrap" .. (researched and " ✓" or ""),
+			RightColor = researched and ESP_COLORS.ally or nil,
+		})
+	end
+	local counts = inventoryCounts()
+	local result = GameData.canCraft(name, counts)
+	if result then
+		table.insert(rows, {
+			Left = "Craftable now",
+			Right = tostring(result.Crafts),
+			RightColor = result.Crafts > 0 and ESP_COLORS.ally or ESP_COLORS.danger,
+		})
+		for _, row in ipairs(recipe.Craft) do
+			local have = counts[row.Item] or 0
+			table.insert(rows, {
+				Left = "• " .. row.Item,
+				Right = have .. "/" .. row.Amount,
+				RightColor = have >= row.Amount and ESP_COLORS.ally or ESP_COLORS.danger,
+			})
+		end
+		for _, row in ipairs(recipe.Recycle) do
+			table.insert(rows, { Left = "↺ " .. row.Item, Right = "x" .. row.Amount })
+		end
+		local item = recipe.Item
+		if item.Damage then
+			table.insert(rows, { Left = "Damage", Right = tostring(item.Damage) })
+		end
+		if item.ExplosionDamage then
+			table.insert(rows, { Left = "Explosion", Right = tostring(item.ExplosionDamage) .. " struct" })
+		end
+		if item.MaxAmmo then
+			table.insert(rows, { Left = "Magazine", Right = tostring(item.MaxAmmo) })
+		end
+		if type(item.StructureDamage) == "table" then
+			for _, material in ipairs({ "Twig", "Wood", "Stone", "Metal", "High Quality Metal" }) do
+				local damage = item.StructureDamage[material]
+				if damage then
+					table.insert(rows, {
+						Left = "dmg " .. shortMaterial(material),
+						Right = tostring(damage.Softside or 0) .. "/" .. tostring(damage.Hardside or 0),
+					})
+				end
+			end
+		end
+	else
+		table.insert(rows, { Left = "Not craftable", Right = "-" })
+	end
+	recipeDetail.SetRows(rows)
+end
+
+refreshCraftable = function()
+	if GameData == nil then
+		craftableList.SetRows({ { Left = "gamedata.lua missing", Right = "-" } })
+		return
+	end
+	local items = GameData.items()
+	if items == nil then
+		craftableList.SetRows({ { Left = "ItemData not loaded", Right = "press Load data" } })
+		return
+	end
+	local counts = inventoryCounts()
+	local rows = {}
+	for name in pairs(items) do
+		local result = GameData.canCraft(name, counts)
+		if result and result.Crafts > 0 then
+			table.insert(rows, {
+				Left = name .. " x" .. result.Produced,
+				Right = result.Crafts .. " craft",
+				RightColor = ESP_COLORS.ally,
+			})
+		end
+	end
+	table.sort(rows, function(a, b)
+		return a.Left < b.Left
+	end)
+	if #rows == 0 then
+		table.insert(rows, { Left = "nothing craftable now", Right = "-" })
+	end
+	craftableList.SetRows(rows)
+end
+
+dataTab:AddAccordion({
+	Name = "Research tier",
+	Options = { "Tier 1", "Tier 2" },
+	Default = "Tier 1",
+	Callback = function(value)
+		researchState.tier = value
+		refreshResearch()
+	end,
+})
+local researchList = dataTab:AddList({ Title = "Research (unresearched first)", MaxRows = 16 })
+
+refreshResearch = function()
+	if GameData == nil then
+		researchList.SetRows({ { Left = "gamedata.lua missing", Right = "-" } })
+		return
+	end
+	local tech = GameData.techTree()
+	local tier = researchState.tier == "Tier 2" and tech.Tier2 or tech.Tier1
+	if tier == nil or #tier == 0 then
+		researchList.SetRows({ { Left = "ItemData not loaded", Right = "press Load data" } })
+		return
+	end
+	local researched = GameData.researched(LocalPlayer)
+	local rows = {}
+	for _, group in ipairs(tier) do
+		local items = {}
+		for _, item in ipairs(group.Items) do
+			table.insert(items, item)
+		end
+		table.sort(items, function(a, b)
+			local aDone = researched[a.Name] and 1 or 0
+			local bDone = researched[b.Name] and 1 or 0
+			if aDone ~= bDone then
+				return aDone < bDone
+			end
+			return a.Name < b.Name
+		end)
+		for _, item in ipairs(items) do
+			local done = researched[item.Name] == true
+			table.insert(rows, {
+				Left = (done and "✓ " or "• ") .. item.Name,
+				Right = item.Research and (item.Research .. " scrap") or "-",
+				LeftColor = done and ESP_COLORS.ally or nil,
+			})
+		end
+	end
+	researchList.SetRows(rows)
+end
+
+buildLootUi = function()
+	if lootList ~= nil or GameData == nil then
+		return
+	end
+	local containers = GameData.lootContainers()
+	if #containers == 0 then
+		return
+	end
+	lootState.container = containers[1]
+	lootAccordion = dataTab:AddAccordion({
+		Name = "Loot container",
+		Options = containers,
+		Default = containers[1],
+		Callback = function(value)
+			lootState.container = value
+			refreshLoot()
+		end,
+	})
+	lootList = dataTab:AddList({ Title = "Loot table", MaxRows = 14 })
+	monumentList = dataTab:AddList({ Title = "Monuments (nearest)", MaxRows = 12 })
+	refreshLoot()
+end
+
+refreshLoot = function()
+	if lootList == nil then
+		return
+	end
+	if GameData == nil then
+		lootList.SetRows({ { Left = "gamedata.lua missing", Right = "-" } })
+		return
+	end
+	local loot = GameData.lootTable(lootState.container)
+	if loot == nil then
+		lootList.SetRows({ { Left = "loot data unavailable", Right = "-" } })
+	else
+		local rows = {}
+		for _, row in ipairs(loot.Rows) do
+			local amount = row.Min == row.Max and tostring(row.Min) or (row.Min .. "-" .. row.Max)
+			table.insert(rows, {
+				Left = row.Item .. " ×" .. amount,
+				Right = row.Chance .. "%",
+				RightColor = row.Chance >= 25 and ESP_COLORS.ally or nil,
+			})
+		end
+		if #rows == 0 then
+			table.insert(rows, { Left = "no loot rows", Right = "-" })
+		end
+		lootList.SetRows(rows)
+	end
+	if monumentList == nil then
+		return
+	end
+	local rows = {}
+	for _, monument in ipairs(GameData.monuments(localPosition())) do
+		local info = monument.Info
+		local bits = {}
+		if info then
+			if info.Crates then
+				table.insert(bits, info.Crates .. "c")
+			end
+			if info.MilitaryCrates then
+				table.insert(bits, info.MilitaryCrates .. "mil")
+			end
+			if info.GreenKeycard then
+				table.insert(bits, "green")
+			end
+			if info.BlueKeycard then
+				table.insert(bits, "blue")
+			end
+			if info.RedKeycard then
+				table.insert(bits, "red")
+			end
+		end
+		local left = monument.Name
+		if #bits > 0 then
+			left ..= " (" .. table.concat(bits, " ") .. ")"
+		end
+		table.insert(rows, {
+			Left = left,
+			Right = monument.Distance and (math.floor(monument.Distance) .. "m") or "-",
+		})
+	end
+	if #rows == 0 then
+		table.insert(rows, { Left = "no monuments", Right = "-" })
+	end
+	monumentList.SetRows(rows)
+end
+
+loadGameData = function()
+	if GameData == nil then
+		dataStatus.Set("Data: gamedata.lua missing — reload bootstrap")
+		return
+	end
+	local ok, status = pcall(GameData.statusText)
+	dataStatus.Set("Data: " .. tostring(ok and status or "load failed"))
+	pcall(refreshRaid)
+	pcall(refreshRecipes)
+	pcall(refreshDetail)
+	pcall(refreshResearch)
+	pcall(buildLootUi)
+	pcall(refreshLoot)
+end
+
 -- Utility --------------------------------------------------------------------
 utility:AddToggle({
 	Name = "Performance pack (fog / particles)",
@@ -1515,20 +2272,10 @@ utility:AddToggle({
 	end,
 })
 
-local itemList = utility:AddList({ Title = "Item values", MaxRows = 10 })
-utility:AddButton({
-	Name = "Scan item values",
-	Callback = function()
-		itemList.SetRows(itemValueRows())
-	end,
-})
-
-local blueprintList = utility:AddList({ Title = "Blueprints", MaxRows = 10 })
-utility:AddButton({
-	Name = "List blueprints",
-	Callback = function()
-		blueprintList.SetRows(blueprintRows())
-	end,
+utility:AddLabel({
+	Name = "ItemDataNote",
+	Muted = true,
+	Text = "Item / recipe / loot data is in the Data tab",
 })
 
 -- dump feed (decayfeed contract v1) -------------------------------------------
@@ -1537,68 +2284,16 @@ utility:AddButton({
 -- something new shows up. Full contract: datafeed.lua header.
 local feed = (genv and genv().DecayFeed) or nil
 local feedHandle = nil
-local feedNoticeFrame = nil
-local feedNoticeLabel = nil
-local feedNoticeToken = 0
 
-local function hideFeedNotice(token)
-	if feedNoticeFrame == nil or token ~= feedNoticeToken then
-		return
-	end
-	feedNoticeFrame.Visible = false
-end
-
+-- notifications go through the window toast stack (Linear system), not a
+-- one-off frame with its own palette
 local function showFeedNotice(text)
-	if feedNoticeFrame == nil then
-		local frame = Instance.new("Frame")
-		frame.Name = "decayFeedNotice"
-		frame.AnchorPoint = Vector2.new(0.5, 0)
-		frame.Position = UDim2.new(0.5, 0, 0, 12)
-		frame.Size = UDim2.fromOffset(380, 34)
-		frame.BackgroundColor3 = Color3.fromRGB(28, 28, 30)
-		frame.BackgroundTransparency = 0.12
-		frame.BorderSizePixel = 0
-		frame.Visible = false
-		frame.ZIndex = 40
-
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 8)
-		corner.Parent = frame
-
-		local stroke = Instance.new("UIStroke")
-		stroke.Color = Color3.fromHex(THEME.AccentGreen)
-		stroke.Thickness = 1
-		stroke.Transparency = 0.45
-		stroke.Parent = frame
-
-		local label = Instance.new("TextLabel")
-		label.BackgroundTransparency = 1
-		label.Position = UDim2.fromOffset(10, 0)
-		label.Size = UDim2.new(1, -20, 1, 0)
-		label.Font = Enum.Font.GothamMedium
-		label.TextSize = 13
-		label.TextColor3 = Color3.fromHex(THEME.TextPrimary)
-		label.TextXAlignment = Enum.TextXAlignment.Left
-		label.TextTruncate = Enum.TextTruncate.AtEnd
-		label.Text = ""
-		label.Parent = frame
-
-		local ok = pcall(function()
-			frame.Parent = gui
-		end)
-		if not ok then
-			frame:Destroy()
-			return
-		end
-		feedNoticeFrame = frame
-		feedNoticeLabel = label
-	end
-
-	feedNoticeToken += 1
-	feedNoticeLabel.Text = text
-	feedNoticeFrame.Visible = true
-	task.delay(7, hideFeedNotice, feedNoticeToken)
 	print("[decayfeed] " .. text)
+	if window and type(window.Notify) == "function" then
+		pcall(function()
+			window:Notify({ Title = "decayfeed", Text = tostring(text), Color = Color3.fromHex(THEME.AccentGreen) })
+		end)
+	end
 end
 
 local feedStatusLabel = utility:AddLabel({
@@ -1816,6 +2511,9 @@ track(RunService.Heartbeat:Connect(function(dt)
 					if team ~= nil then
 						table.insert(parts, ('<font color="%s">[%s]</font>'):format(THEME.TextMuted, tostring(team)))
 					end
+					if isWounded(player) then
+						table.insert(parts, ('<font color="%s">DOWN</font>'):format("#818CF8"))
+					end
 					local pieces = {}
 					if state.showDistance then
 						local distance = studsBetween(cameraPosition, head.Position)
@@ -1825,7 +2523,7 @@ track(RunService.Heartbeat:Connect(function(dt)
 						local humanoid = character:FindFirstChildOfClass("Humanoid")
 						if humanoid then
 							local hp = math.max(0, math.floor(humanoid.Health))
-							local hpColor = hp > 60 and THEME.AccentGreen or (hp > 30 and "#FFC145" or THEME.AccentRed)
+							local hpColor = hp > 60 and THEME.AccentGreen or (hp > 30 and "#818CF8" or THEME.AccentRed)
 							table.insert(pieces, ('<font color="%s">%d HP</font>'):format(hpColor, hp))
 						end
 					end
@@ -1891,23 +2589,17 @@ track(RunService.Heartbeat:Connect(function(dt)
 		local deployables = deployablesRoot()
 		local structures = structuresRoot()
 
-		if state.structureESP and deployables then
+		if state.structureESP and (deployables or structures) then
 			buildWorldEsp(
 				"structure",
 				STRUCTURE_NAMES,
 				{ deployables, structures },
 				ESP_COLORS.loot,
 				70,
-				function(instance)
-					local upgrade = nil
-					local value = instance:FindFirstChild("Upgrade", true)
-					if value and value:IsA("ValueBase") then
-						upgrade = tostring(value.Value)
-					end
-					return upgrade and (instance.Name .. " (" .. upgrade .. ")") or instance.Name
-				end
+				structureLabel,
+				280
 			)
-			structureList.SetRows(countNames(STRUCTURE_NAMES, { deployables, structures }))
+			structureList.SetRows(structureRows())
 		end
 
 		if state.resourceESP then
@@ -1938,10 +2630,16 @@ track(RunService.Heartbeat:Connect(function(dt)
 				40,
 				function(instance)
 					local humanoid = instance:FindFirstChildOfClass("Humanoid")
-					if humanoid then
-						return instance.Name .. " " .. math.floor(humanoid.Health) .. "hp"
+					local health = humanoid and humanoid.Health or readNumber(instance, "Health")
+					local parts = { instance.Name }
+					if health then
+						table.insert(parts, math.floor(health) .. "hp")
 					end
-					return instance.Name
+					local harvest = readAttribute(instance, "HarvestLeft")
+					if readAttribute(instance, "Corpse") == true and type(harvest) == "number" then
+						table.insert(parts, "corpse " .. math.floor(harvest))
+					end
+					return table.concat(parts, " ")
 				end
 			)
 		end

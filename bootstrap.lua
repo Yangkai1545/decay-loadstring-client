@@ -9,6 +9,7 @@ local CONFIG = {
 
 	FUSION = "fusion-0.3-bundle.lua", -- Fusion 0.3 (v0.3-beta) single-file bundle, returns the Fusion table
 	DATA_FEED = "datafeed.lua",       -- dump handoff bus (remotespy / solara-dumper -> client)
+	GAME_DATA = "gamedata.lua",       -- ItemData / LootSettings / structure data layer
 	UI_LIB = "ui_lib.lua",            -- optional, produced in Phase 3 of ruleprompt.md
 	MAIN = "main.lua",                -- optional, produced in Phase 3 of ruleprompt.md
 
@@ -71,6 +72,20 @@ else
 	warn("[decayclient] datafeed.lua failed: " .. tostring(feedResult))
 end
 
+-- gamedata.lua: read-only item / loot / structure data for the Data tab.
+-- It only requires ReplicatedStorage modules when a card asks for them, so a
+-- failure here never blocks the rest of the client.
+local GameData = nil
+local okData, dataResult = pcall(loadModule, CONFIG.GAME_DATA)
+if okData and type(dataResult) == "table" then
+	GameData = dataResult
+	if getgenv then
+		getgenv().DecayGameData = GameData
+	end
+else
+	warn("[decayclient] gamedata.lua failed: " .. tostring(dataResult))
+end
+
 local UI = nil
 local okUI, uiResult = pcall(loadModule, CONFIG.UI_LIB)
 if okUI and type(uiResult) == "table" then
@@ -88,6 +103,7 @@ return {
 	Fusion = Fusion,
 	UI = UI,
 	Feed = Feed,
+	GameData = GameData,
 	base = base,
 	version = tostring(Fusion.version.major) .. "." .. tostring(Fusion.version.minor),
 }

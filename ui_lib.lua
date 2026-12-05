@@ -1,22 +1,26 @@
 --!nonstrict
 --[[
 	decay client -- UI library
-	Fusion 0.3 (scoped API), matte dark / iOS-style window (B2 + C3 + S1 + T1 + O1).
+	Fusion 0.3 (scoped) with the Linear / Raycast Precision design system:
+	V3 window, B1 left compact sidebar, C1 elevated hairline cards,
+	T1 iOS toggles, S1 pill sliders, O1 inline accordions, A4 slide & glide,
+	quick search, interactive F2 keybind pill and toast notifications.
 
-	Public API
+	Public API (unchanged for main.lua)
 		Library:CreateWindow(opts) -> Window
 		Window:AddTab(opts)        -> Tab
-		Window:Toggle()            show/hide (slide + fade)
+		Window:Toggle()            show/hide (A4, F2)
+		Window:Notify(opts)        toast notification
 		Window:Destroy()           full cleanup (scope, connections, GUI)
 		Tab:AddToggle(opts)        -> { Set(v), Get(), State }
 		Tab:AddSlider(opts)        -> { Set(n), Get(), State }
 		Tab:AddAccordion(opts)     -> { Set(v), Get(), State }
 		Tab:AddButton(opts)
+		Tab:AddLabel(opts)         -> { Set(text) }
+		Tab:AddList(opts)          -> { SetRows(rows), Object }
+		Tab:AddRadar(opts)         -> { SetMarkers(list), SetRange(text), SetBackground(image) }
 
-	Notes
-		Fusion 0.3 removed `Value:get()`; reads go through `Fusion.peek`.
-		Icons are Lucide Roblox asset IDs in ICONS (verified against the Roblox
-		thumbnails API, pure white artwork so ImageColor3 tints them).
+	Icons stay on the verified Lucide asset ids (pure white, tintable).
 ]]
 
 local CONFIG = {
@@ -31,57 +35,67 @@ end
 local peek = Fusion.peek
 local UIS = game:GetService("UserInputService")
 
+-- THEME (Linear / Raycast Precision) -----------------------------------------
 local THEME = {
-	WindowBg = Color3.fromHex("#121214"),
-	PanelBg = Color3.fromHex("#1A1A1D"),
-	CardBg = Color3.fromHex("#252529"),
-	CardHover = Color3.fromHex("#2F2F35"),
-	CardPressed = Color3.fromHex("#1F1F23"),
-	CardOff = Color3.fromHex("#3A3A3F"),
-	TextPrimary = Color3.fromHex("#F5F5F7"),
-	TextMuted = Color3.fromHex("#8E8E93"),
-	AccentBlue = Color3.fromHex("#0A84FF"),
-	AccentGreen = Color3.fromHex("#34C759"),
-	AccentRed = Color3.fromHex("#FF453A"),
-	Stroke = Color3.fromHex("#FFFFFF"),
+	WindowBg = Color3.fromHex("#0E0F13"),
+	SidebarBg = Color3.fromHex("#111218"),
+	PanelBg = Color3.fromHex("#14151B"),
+	CardBg = Color3.fromHex("#1B1D26"),
+	CardHover = Color3.fromHex("#222532"),
+	CardPressed = Color3.fromHex("#161820"),
+	InputBg = Color3.fromHex("#111218"),
+	TrackOff = Color3.fromHex("#2E3140"),
+	TextPrimary = Color3.fromHex("#F4F4F6"),
+	TextSecondary = Color3.fromHex("#B4B8CC"),
+	TextMuted = Color3.fromHex("#7E8299"),
+	AccentPrimary = Color3.fromHex("#6366F1"),
+	AccentGlow = Color3.fromHex("#818CF8"),
+	AccentSuccess = Color3.fromHex("#22C55E"),
+	AccentDanger = Color3.fromHex("#EF4444"),
+	StrokeColor = Color3.fromHex("#FFFFFF"),
+	StrokeIdle = 0.91,
+	StrokeHover = 0.78,
 }
 
--- Lucide icons. Every ID below was checked against
--- https://thumbnails.roblox.com/v1/assets?assetIds=... (state = Completed) and the
--- artwork is pure white, so ImageColor3 tinting works.
--- Source mapping: https://github.com/Footagesus/Icons (lucide/dist/Icons.lua).
-local ICONS = {
-	Window = "rbxassetid://134242818164054", -- crosshair
-	Minimize = "rbxassetid://118026365011536", -- minus
-	Expand = "rbxassetid://73085922906397", -- maximize-2
-	Close = "rbxassetid://110786993356448", -- x
-	Chevron = "rbxassetid://134243273101015", -- chevron-down
-	SliderRight = "rbxassetid://92473583511724", -- chevron-right
-	Eye = "rbxassetid://100033680381365", -- eye
-	Crosshair = "rbxassetid://134242818164054", -- crosshair
-	Sun = "rbxassetid://110150589884127", -- sun
-	User = "rbxassetid://81589895647169", -- user
-	Box = "rbxassetid://101768155599700", -- box
-	Map = "rbxassetid://95107167260947", -- map
-	Gauge = "rbxassetid://110273524101447", -- gauge
-	Target = "rbxassetid://87563802520297", -- target
-	Settings = "rbxassetid://80758916183665", -- settings
-	Activity = "rbxassetid://94212016861936", -- activity
-	Skull = "rbxassetid://137726256442333", -- skull
-	Zap = "rbxassetid://130551565616516", -- zap
-}
+-- aliases used by the older component bodies
+local ACCENT = THEME.AccentPrimary
+local ACCENT_GREEN = THEME.AccentSuccess
+local ACCENT_RED = THEME.AccentDanger
 
-local ANIM = {
-	Open = TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-	Hover = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-	Press = TweenInfo.new(0.12, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-	Tab = TweenInfo.new(0.22, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
-	Control = TweenInfo.new(0.20, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+-- MOTION ----------------------------------------------------------------------
+local MOTION = {
+	Fast = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+	Smooth = TweenInfo.new(0.25, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+	Glide = TweenInfo.new(0.32, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+	Pop = TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
 }
 
 local FONT_BOLD = Enum.Font.BuilderSansBold
 local FONT_MEDIUM = Enum.Font.BuilderSansMedium
 local FONT_REGULAR = Enum.Font.BuilderSans
+local FONT_MONO = Enum.Font.RobotoMono
+
+-- Lucide icons (verified asset ids, pure white so ImageColor3 tints them)
+local ICONS = {
+	Window = "rbxassetid://134242818164054",
+	Minimize = "rbxassetid://118026365011536",
+	Expand = "rbxassetid://73085922906397",
+	Close = "rbxassetid://110786993356448",
+	Chevron = "rbxassetid://134243273101015",
+	SliderRight = "rbxassetid://92473583511724",
+	Eye = "rbxassetid://100033680381365",
+	Crosshair = "rbxassetid://134242818164054",
+	Sun = "rbxassetid://110150589884127",
+	User = "rbxassetid://81589895647169",
+	Box = "rbxassetid://101768155599700",
+	Map = "rbxassetid://95107167260947",
+	Gauge = "rbxassetid://110273524101447",
+	Target = "rbxassetid://87563802520297",
+	Settings = "rbxassetid://80758916183665",
+	Activity = "rbxassetid://94212016861936",
+	Skull = "rbxassetid://137726256442333",
+	Zap = "rbxassetid://130551565616516",
+}
 
 local Library = {}
 Library.__index = Library
@@ -99,8 +113,8 @@ end
 
 local function addStroke(scope, parent, transparency, thickness)
 	return scope:New("UIStroke")({
-		Color = THEME.Stroke,
-		Transparency = transparency or 0.9,
+		Color = THEME.StrokeColor,
+		Transparency = transparency or THEME.StrokeIdle,
 		Thickness = thickness or 1,
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		Parent = parent,
@@ -156,12 +170,31 @@ local function addIcon(scope, parent, props)
 	})
 end
 
+local trackedConnections = setmetatable({}, { __mode = "k" })
+
 local function track(scope, connection)
-	table.insert(scope, connection)
+	local list = trackedConnections[scope]
+	if list == nil then
+		list = {}
+		trackedConnections[scope] = list
+	end
+	table.insert(list, connection)
 	return connection
 end
 
-local function makeDraggable(scope, frame, handle)
+local function disconnectTracked(scope)
+	local list = trackedConnections[scope]
+	if list then
+		for _, connection in ipairs(list) do
+			pcall(function()
+				connection:Disconnect()
+			end)
+		end
+		trackedConnections[scope] = nil
+	end
+end
+
+local function makeDraggable(scope, frame, handle, window)
 	local dragging = false
 	local dragStart = Vector2.new()
 	local startPos = UDim2.new()
@@ -188,12 +221,22 @@ local function makeDraggable(scope, frame, handle)
 			return
 		end
 		local delta = input.Position - dragStart
-		frame.Position = UDim2.new(
-			startPos.X.Scale,
-			startPos.X.Offset + delta.X,
-			startPos.Y.Scale,
-			startPos.Y.Offset + delta.Y
-		)
+		local x = startPos.X.Offset + delta.X
+		local y = startPos.Y.Offset + delta.Y
+
+		-- keep the header on screen (skill: clamp drag positions)
+		local ok, camera = pcall(function()
+			return workspace.CurrentCamera
+		end)
+		if ok and camera then
+			local viewport = camera.ViewportSize
+			local halfX = (window and window.Width or 760) / 2
+			local halfY = (window and window.Height or 500) / 2
+			x = math.clamp(x, -math.max(0, viewport.X / 2 - 40), math.max(0, viewport.X / 2 - 40))
+			y = math.clamp(y, -math.max(0, viewport.Y / 2 - halfY), math.max(0, viewport.Y / 2 - 40))
+		end
+
+		frame.Position = UDim2.new(0.5, x, 0.5, y)
 	end))
 
 	track(scope, UIS.InputEnded:Connect(function(input)
@@ -222,11 +265,11 @@ function Library:CreateWindow(opts)
 	local title = opts.Title or "decay client"
 	local subtitle = opts.Subtitle or ""
 
-	local width, height = 560, 420
+	local width, height = 760, 500
 	local openGoal = scope:Value(1)
-	local openAmt = scope:Tween(openGoal, ANIM.Open)
+	local openAmt = scope:Tween(openGoal, MOTION.Smooth)
 	local sizeGoal = scope:Value(UDim2.fromOffset(width, height))
-	local size = scope:Tween(sizeGoal, ANIM.Tab)
+	local size = scope:Tween(sizeGoal, MOTION.Smooth)
 	local expanded = false
 
 	local position = scope:Computed(function(use)
@@ -242,19 +285,22 @@ function Library:CreateWindow(opts)
 			ResetOnSpawn = false,
 			IgnoreGuiInset = true,
 			ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-			DisplayOrder = 10,
+			DisplayOrder = 100,
 		})
 		ownsGui = true
 	end
 
-	local root = scope:New("Frame")({
+	local root = scope:New("CanvasGroup")({
 		Name = title,
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = position,
 		Size = size,
 		BackgroundColor3 = THEME.WindowBg,
-		BackgroundTransparency = 0.04,
+		BackgroundTransparency = 0.03,
 		BorderSizePixel = 0,
+		GroupTransparency = scope:Computed(function(use)
+			return 1 - use(openAmt)
+		end),
 		Visible = scope:Computed(function(use)
 			return use(openAmt) > 0.01
 		end),
@@ -262,7 +308,7 @@ function Library:CreateWindow(opts)
 		[scope.Children] = {
 			scope:New("UICorner")({ CornerRadius = UDim.new(0, 16) }),
 			scope:New("UIStroke")({
-				Color = THEME.Stroke,
+				Color = THEME.StrokeColor,
 				Transparency = 0.9,
 				Thickness = 1,
 				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
@@ -274,7 +320,7 @@ function Library:CreateWindow(opts)
 	-- header ------------------------------------------------------------------
 	local header = scope:New("Frame")({
 		Name = "Header",
-		Size = UDim2.new(1, 0, 0, 54),
+		Size = UDim2.new(1, 0, 0, 46),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Parent = root,
@@ -282,9 +328,9 @@ function Library:CreateWindow(opts)
 
 	local badge = scope:New("Frame")({
 		Name = "IconBadge",
-		Position = UDim2.fromOffset(16, 15),
+		Position = UDim2.fromOffset(16, 11),
 		Size = UDim2.fromOffset(24, 24),
-		BackgroundColor3 = THEME.AccentBlue,
+		BackgroundColor3 = THEME.AccentPrimary,
 		BackgroundTransparency = 0.82,
 		BorderSizePixel = 0,
 		Parent = header,
@@ -292,47 +338,120 @@ function Library:CreateWindow(opts)
 			scope:New("UICorner")({ CornerRadius = UDim.new(0, 7) }),
 		},
 	})
-
 	addIcon(scope, badge, {
 		Icon = "Window",
 		Size = UDim2.fromOffset(14, 14),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		ImageColor3 = THEME.AccentBlue,
+		ImageColor3 = THEME.AccentGlow,
 	})
 
 	addText(scope, header, {
+		Name = "Title",
 		Text = title,
 		Font = FONT_BOLD,
 		TextSize = 17,
-		Position = UDim2.fromOffset(50, 11),
-		Size = UDim2.new(1, -220, 0, 20),
+		Position = UDim2.fromOffset(48, 5),
+		Size = UDim2.new(0, 220, 0, 20),
 	})
-
 	addText(scope, header, {
+		Name = "Subtitle",
 		Text = subtitle,
 		Font = FONT_REGULAR,
-		TextSize = 12,
+		TextSize = 11,
 		TextColor3 = THEME.TextMuted,
-		Position = UDim2.fromOffset(50, 29),
-		Size = UDim2.new(1, -220, 0, 16),
+		Position = UDim2.fromOffset(48, 24),
+		Size = UDim2.new(0, 220, 0, 14),
 	})
 
-	local controls = {
-		{ Icon = "Minimize", Size = 12, Action = "minimize" },
-		{ Icon = "Expand", Size = 11, Action = "expand" },
-		{ Icon = "Close", Size = 11, Action = "close" },
-	}
+	-- quick search ------------------------------------------------------------
+	local search = scope:New("TextBox")({
+		Name = "Search",
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -282, 0, 11),
+		Size = UDim2.fromOffset(150, 24),
+		BackgroundColor3 = THEME.InputBg,
+		BackgroundTransparency = 0.2,
+		BorderSizePixel = 0,
+		Font = FONT_REGULAR,
+		TextSize = 12,
+		TextColor3 = THEME.TextPrimary,
+		PlaceholderText = "Search cards...",
+		PlaceholderColor3 = THEME.TextMuted,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = "",
+		ClearTextOnFocus = false,
+		Parent = header,
+		[scope.Children] = {
+			scope:New("UICorner")({ CornerRadius = UDim.new(0, 10) }),
+			scope:New("UIPadding")({
+				PaddingLeft = UDim.new(0, 10),
+				PaddingRight = UDim.new(0, 10),
+			}),
+		},
+	})
 
+	-- keybind pill ------------------------------------------------------------
+	local toggleKey = scope:Value(Enum.KeyCode.F2)
+	local listening = scope:Value(false)
+	local keyText = scope:Computed(function(use)
+		if use(listening) then
+			return "Press key..."
+		end
+		local key = use(toggleKey)
+		return "[" .. tostring(key and key.Name or "F2") .. "]"
+	end)
+	local keybind = scope:New("TextButton")({
+		Name = "Keybind",
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -104, 0, 23),
+		Size = UDim2.fromOffset(54, 22),
+		BackgroundColor3 = THEME.InputBg,
+		BackgroundTransparency = 0.15,
+		BorderSizePixel = 0,
+		AutoButtonColor = false,
+		Text = "",
+		Parent = header,
+		[scope.Children] = {
+			scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
+			scope:New("TextLabel")({
+				Name = "Key",
+				BackgroundTransparency = 1,
+				Font = FONT_MONO,
+				TextSize = 11,
+				TextColor3 = THEME.TextSecondary,
+				Text = keyText,
+				Size = UDim2.fromScale(1, 1),
+				TextXAlignment = Enum.TextXAlignment.Center,
+				TextYAlignment = Enum.TextYAlignment.Center,
+			}),
+		},
+	})
+	track(scope, keybind.Activated:Connect(function()
+		listening:set(true)
+		task.delay(4, function()
+			pcall(function()
+				if peek(listening) then
+					listening:set(false)
+				end
+			end)
+		end)
+	end))
+
+	-- window controls ---------------------------------------------------------
 	local controlFrames = {}
 	local controlIcons = {}
-	for index, control in ipairs(controls) do
+	for index, control in ipairs({
+		{ Icon = "Minimize", Size = 12 },
+		{ Icon = "Expand", Size = 12 },
+		{ Icon = "Close", Size = 12 },
+	}) do
 		local hoverGoal = scope:Value(1)
-		local hoverTween = scope:Tween(hoverGoal, ANIM.Hover)
+		local hoverTween = scope:Tween(hoverGoal, MOTION.Fast)
 		local button = scope:New("TextButton")({
 			Name = "Control" .. index,
 			AnchorPoint = Vector2.new(1, 0.5),
-			Position = UDim2.new(1, -16 - (index - 1) * 26, 0, 27),
+			Position = UDim2.new(1, -16 - (index - 1) * 26, 0, 23),
 			Size = UDim2.fromOffset(22, 22),
 			BackgroundColor3 = THEME.CardBg,
 			BackgroundTransparency = hoverTween,
@@ -366,29 +485,69 @@ function Library:CreateWindow(opts)
 		controlFrames[index] = button
 	end
 
-	-- tabs --------------------------------------------------------------------
-	local tabsRow = scope:New("Frame")({
-		Name = "Tabs",
-		Position = UDim2.fromOffset(14, 58),
-		Size = UDim2.new(1, -28, 0, 32),
-		BackgroundTransparency = 1,
+	-- sidebar (B1) ------------------------------------------------------------
+	local sidebar = scope:New("Frame")({
+		Name = "Sidebar",
+		Position = UDim2.fromOffset(8, 52),
+		Size = UDim2.new(0, 156, 1, -60),
+		BackgroundColor3 = THEME.SidebarBg,
 		BorderSizePixel = 0,
 		Parent = root,
 		[scope.Children] = {
+			scope:New("UICorner")({ CornerRadius = UDim.new(0, 12) }),
+		},
+	})
+
+	local tabList = scope:New("Frame")({
+		Name = "Tabs",
+		Position = UDim2.fromOffset(8, 8),
+		Size = UDim2.new(1, -16, 1, -16),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Parent = sidebar,
+		[scope.Children] = {
 			scope:New("UIListLayout")({
-				FillDirection = Enum.FillDirection.Horizontal,
-				Padding = UDim.new(0, 6),
+				Padding = UDim.new(0, 4),
 				SortOrder = Enum.SortOrder.LayoutOrder,
-				VerticalAlignment = Enum.VerticalAlignment.Center,
 			}),
 		},
 	})
 
+	local activeIndex = scope:Value(1)
+	local pillY = scope:Tween(activeIndex, MOTION.Glide)
+	local pill = scope:New("Frame")({
+		Name = "ActivePill",
+		ZIndex = 1,
+		AnchorPoint = Vector2.new(0, 0),
+		Position = scope:Computed(function(use)
+			return UDim2.new(0, 0, 0, 8 + (use(pillY) - 1) * 40)
+		end),
+		Size = UDim2.new(1, 0, 0, 36),
+		BackgroundColor3 = THEME.CardBg,
+		BackgroundTransparency = 0.05,
+		BorderSizePixel = 0,
+		Parent = sidebar,
+		[scope.Children] = {
+			scope:New("UICorner")({ CornerRadius = UDim.new(0, 10) }),
+			scope:New("Frame")({
+				Name = "Notch",
+				Position = UDim2.fromOffset(0, 8),
+				Size = UDim2.new(0, 3, 1, -16),
+				BackgroundColor3 = THEME.AccentPrimary,
+				BorderSizePixel = 0,
+				[scope.Children] = {
+					scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
+				},
+			}),
+		},
+	})
+	tabList.ZIndex = 2
+
 	-- content panel -----------------------------------------------------------
 	local panel = scope:New("Frame")({
 		Name = "Panel",
-		Position = UDim2.fromOffset(14, 96),
-		Size = UDim2.new(1, -28, 1, -152),
+		Position = UDim2.fromOffset(172, 52),
+		Size = UDim2.new(1, -180, 1, -60),
 		BackgroundColor3 = THEME.PanelBg,
 		BackgroundTransparency = 0,
 		BorderSizePixel = 0,
@@ -399,79 +558,71 @@ function Library:CreateWindow(opts)
 		},
 	})
 
-	local indicator = scope:New("Frame")({
-		Name = "Indicator",
-		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 1, -10),
-		Size = UDim2.fromOffset(46, 4),
-		BackgroundColor3 = THEME.CardOff,
-		BorderSizePixel = 0,
-		Parent = root,
-		[scope.Children] = {
-			scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
-		},
-	})
-
-	local resizeHandle = scope:New("TextButton")({
-		Name = "ResizeHandle",
-		AnchorPoint = Vector2.new(1, 1),
-		Position = UDim2.new(1, -10, 1, -8),
-		Size = UDim2.fromOffset(12, 12),
-		BackgroundTransparency = 1,
-		AutoButtonColor = false,
-		Text = "",
-		Parent = root,
-	})
-
 	local self = setmetatable({
 		Scope = scope,
 		Root = root,
 		Panel = panel,
+		SidebarFrame = sidebar,
+		TabList = tabList,
+		ActiveIndex = activeIndex,
+		GUI = gui,
 		Gui = gui,
 		OwnsGui = ownsGui,
 		Tabs = {},
+		Cards = {},
+		Toasts = {},
 		ActiveTab = nil,
 		OpenGoal = openGoal,
 		OpenAmount = openAmt,
 		Expanded = false,
 		SizeGoal = sizeGoal,
+		Width = width,
+		Height = height,
+		ToggleKey = toggleKey,
 		OnClose = opts.OnClose,
 	}, Window)
 
 	-- behaviours --------------------------------------------------------------
-	makeDraggable(scope, root, header)
+	makeDraggable(scope, root, header, self)
 
 	local function applyExpanded(value)
 		expanded = value
-		sizeGoal:set(value and UDim2.fromOffset(720, 540) or UDim2.fromOffset(width, height))
+		self.Expanded = value
+		if value then
+			self.Width, self.Height = 900, 620
+			sizeGoal:set(UDim2.fromOffset(900, 620))
+		else
+			self.Width, self.Height = width, height
+			sizeGoal:set(UDim2.fromOffset(width, height))
+		end
 		controlIcons[2].Image = resolveIcon(value and "Minimize" or "Expand")
 	end
 
-	controlFrames[1].Activated:Connect(function()
+	track(scope, controlFrames[1].Activated:Connect(function()
 		self:Toggle()
-	end)
-	controlFrames[2].Activated:Connect(function()
+	end))
+	track(scope, controlFrames[2].Activated:Connect(function()
 		applyExpanded(not expanded)
-	end)
-	controlFrames[3].Activated:Connect(function()
+	end))
+	track(scope, controlFrames[3].Activated:Connect(function()
 		self:Destroy()
-	end)
+	end))
 
-	resizeHandle.Activated:Connect(function()
-		applyExpanded(not expanded)
-	end)
-
-	track(
-		scope,
-		UIS.InputBegan:Connect(function(input, gameProcessed)
-			if gameProcessed then
-				return
+	track(scope, UIS.InputBegan:Connect(function(input, gameProcessed)
+		if gameProcessed then
+			return
+		end
+		if peek(listening) then
+			if input.KeyCode and input.KeyCode ~= Enum.KeyCode.Unknown then
+				toggleKey:set(input.KeyCode)
 			end
-			if input.KeyCode == Enum.KeyCode.F2 then
-				self:Toggle()
-			end
-		end)
-	)
+			listening:set(false)
+			return
+		end
+		if input.KeyCode == peek(toggleKey) then
+			self:Toggle()
+		end
+	end))
 
 	function self:Toggle()
 		if peek(openGoal) == 1 then
@@ -490,6 +641,7 @@ function Library:CreateWindow(opts)
 			return
 		end
 		self.Destroyed = true
+		disconnectTracked(scope)
 		if self.OnClose then
 			pcall(self.OnClose)
 		end
@@ -499,6 +651,100 @@ function Library:CreateWindow(opts)
 				gui:Destroy()
 			end)
 		end
+	end
+
+	-- quick search: filter registered cards in every tab by title
+	local function applyFilter()
+		local query = string.lower(tostring(search.Text or ""))
+		for _, tab in ipairs(self.Tabs) do
+			for _, entry in ipairs(tab.Cards or {}) do
+				local match = query == "" or string.find(string.lower(entry.Title or ""), query, 1, true) ~= nil
+				entry.Object.Visible = match
+			end
+		end
+	end
+	track(scope, search:GetPropertyChangedSignal("Text"):Connect(applyFilter))
+
+	function self:Notify(notifyOpts)
+		if type(notifyOpts) == "string" then
+			notifyOpts = { Text = notifyOpts }
+		end
+		notifyOpts = notifyOpts or {}
+		local index = #self.Toasts + 1
+		local shown = scope:Value(0)
+		local slide = scope:Tween(shown, MOTION.Smooth)
+		local toast = scope:New("Frame")({
+			Name = "Toast" .. index,
+			AnchorPoint = Vector2.new(1, 0),
+			Position = scope:Computed(function(use)
+				return UDim2.new(1, -16 + (1 - use(slide)) * 32, 0, 64 + (index - 1) * 58)
+			end),
+			Size = UDim2.fromOffset(300, 50),
+			BackgroundColor3 = THEME.CardBg,
+			BackgroundTransparency = 0.02,
+			BorderSizePixel = 0,
+			Parent = gui,
+			[scope.Children] = {
+				scope:New("UICorner")({ CornerRadius = UDim.new(0, 12) }),
+				scope:New("UIStroke")({
+					Color = THEME.StrokeColor,
+					Transparency = THEME.StrokeIdle,
+					Thickness = 1,
+					ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+				}),
+				scope:New("Frame")({
+					Name = "Bar",
+					Position = UDim2.fromOffset(0, 0),
+					Size = UDim2.new(0, 3, 1, 0),
+					BackgroundColor3 = notifyOpts.Color or THEME.AccentPrimary,
+					BorderSizePixel = 0,
+				}),
+				scope:New("TextLabel")({
+					Name = "Title",
+					BackgroundTransparency = 1,
+					Font = FONT_MEDIUM,
+					TextSize = 13,
+					TextColor3 = THEME.TextPrimary,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					Text = notifyOpts.Title or "decay client",
+					Position = UDim2.fromOffset(14, 7),
+					Size = UDim2.new(1, -24, 0, 16),
+				}),
+				scope:New("TextLabel")({
+					Name = "Body",
+					BackgroundTransparency = 1,
+					Font = FONT_REGULAR,
+					TextSize = 11,
+					TextColor3 = THEME.TextMuted,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					TextWrapped = true,
+					Text = tostring(notifyOpts.Text or ""),
+					Position = UDim2.fromOffset(14, 23),
+					Size = UDim2.new(1, -24, 0, 22),
+				}),
+			},
+		})
+		table.insert(self.Toasts, toast)
+		shown:set(1)
+		if #self.Toasts > 3 then
+			local oldest = table.remove(self.Toasts, 1)
+			pcall(function()
+				oldest:Destroy()
+			end)
+		end
+		local duration = notifyOpts.Duration or 4
+		task.delay(duration, function()
+			for toastIndex, entry in ipairs(self.Toasts) do
+				if entry == toast then
+					table.remove(self.Toasts, toastIndex)
+					break
+				end
+			end
+			pcall(function()
+				toast:Destroy()
+			end)
+		end)
+		return toast
 	end
 
 	return self
@@ -515,56 +761,55 @@ function Window:AddTab(opts)
 	local index = #self.Tabs + 1
 
 	local activeGoal = scope:Value(index == 1 and 1 or 0)
-	local activeAmt = scope:Tween(activeGoal, ANIM.Tab)
+	local activeAmt = scope:Tween(activeGoal, MOTION.Smooth)
+	local hoverGoal = scope:Value(0)
+	local hoverAmt = scope:Tween(hoverGoal, MOTION.Fast)
 
-	local iconName = opts.Icon
-	local pillWidth = math.max(88, #name * 7 + (iconName and 54 or 26))
-
-	local pill = scope:New("TextButton")({
+	local button = scope:New("TextButton")({
 		Name = name,
 		LayoutOrder = index,
-		Size = UDim2.fromOffset(pillWidth, 28),
-		BackgroundColor3 = THEME.CardBg,
+		Size = UDim2.new(1, 0, 0, 36),
 		BackgroundTransparency = scope:Computed(function(use)
-			return 1 - use(activeAmt) * 0.55
+			return 1 - use(activeAmt) * 0.0 - use(hoverAmt) * 0.45
 		end),
+		BackgroundColor3 = THEME.CardBg,
 		AutoButtonColor = false,
 		BorderSizePixel = 0,
 		Text = "",
-		Parent = self.Root.Tabs,
+		Parent = self.TabList,
 		[scope.Children] = {
-			scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
+			scope:New("UICorner")({ CornerRadius = UDim.new(0, 10) }),
 		},
+		[scope.OnEvent("MouseEnter")] = function()
+			hoverGoal:set(1)
+		end,
+		[scope.OnEvent("MouseLeave")] = function()
+			hoverGoal:set(0)
+		end,
 	})
 
-	if iconName ~= nil then
-		addIcon(scope, pill, {
-			Icon = iconName,
-			Size = UDim2.fromOffset(13, 13),
+	if opts.Icon ~= nil then
+		addIcon(scope, button, {
+			Icon = opts.Icon,
+			Size = UDim2.fromOffset(14, 14),
 			AnchorPoint = Vector2.new(0, 0.5),
-			Position = UDim2.new(0, 13, 0.5, 0),
+			Position = UDim2.new(0, 14, 0.5, 0),
 			ImageColor3 = scope:Computed(function(use)
-				if use(activeAmt) > 0.5 then
-					return THEME.TextPrimary
-				end
-				return THEME.TextMuted
+				return use(activeAmt) > 0.5 and THEME.AccentGlow or THEME.TextMuted
 			end),
 		})
 	end
 
-	addText(scope, pill, {
+	addText(scope, button, {
 		Name = "Title",
 		Text = name,
 		Font = FONT_MEDIUM,
 		TextSize = 13,
 		TextColor3 = scope:Computed(function(use)
-			if use(activeAmt) > 0.5 then
-				return THEME.TextPrimary
-			end
-			return THEME.TextMuted
+			return use(activeAmt) > 0.5 and THEME.TextPrimary or THEME.TextSecondary
 		end),
-		Position = UDim2.fromOffset(iconName ~= nil and 31 or 12, 0),
-		Size = UDim2.new(1, -(iconName ~= nil and 37 or 18), 1, 0),
+		Position = UDim2.fromOffset(opts.Icon ~= nil and 38 or 14, 0),
+		Size = UDim2.new(1, -(opts.Icon ~= nil and 46 or 22), 1, 0),
 	})
 
 	local content = scope:New("ScrollingFrame")({
@@ -572,11 +817,12 @@ function Window:AddTab(opts)
 		Size = UDim2.fromScale(1, 1),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		ScrollBarThickness = 2,
-		ScrollBarImageColor3 = THEME.CardOff,
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = THEME.TrackOff,
 		ScrollingDirection = Enum.ScrollingDirection.Y,
 		CanvasSize = UDim2.new(),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ClipsDescendants = true,
 		Visible = index == 1,
 		Parent = self.Panel,
 		[scope.Children] = {
@@ -591,26 +837,17 @@ function Window:AddTab(opts)
 				SortOrder = Enum.SortOrder.LayoutOrder,
 			}),
 		},
-		[scope.OnEvent("MouseEnter")] = function()
-			if self.ActiveTab ~= nil and self.ActiveTab.Name ~= name then
-				pill.BackgroundTransparency = 0.35
-			end
-		end,
-		[scope.OnEvent("MouseLeave")] = function()
-			if self.ActiveTab ~= nil and self.ActiveTab.Name ~= name then
-				pill.BackgroundTransparency = 1
-			end
-		end,
 	})
 
 	local tab = setmetatable({
 		Name = name,
 		Content = content,
-		Pill = pill,
+		Button = button,
 		Scope = scope,
 		Window = self,
 		Index = index,
 		ActiveGoal = activeGoal,
+		Cards = {},
 	}, Tab)
 
 	self.Tabs[index] = tab
@@ -621,95 +858,125 @@ function Window:AddTab(opts)
 	local function select()
 		for _, other in ipairs(self.Tabs) do
 			other.ActiveGoal:set(other == tab and 1 or 0)
-			other.Pill.BackgroundTransparency = other == tab and 0.55 or 1
 			other.Content.Visible = other == tab
 		end
 		self.ActiveTab = tab
+		self.ActiveIndex:set(index)
 	end
 
-	pill.Activated:Connect(select)
+	track(scope, button.Activated:Connect(select))
 
 	return tab
 end
 
 -- ---------------------------------------------------------------------------
--- shared card shell (C3)
+-- shared card shell (C1 elevated hairline)
 -- ---------------------------------------------------------------------------
+
+function Tab:_register(card, title)
+	self.CardCount = (self.CardCount or 0) + 1
+	table.insert(self.Cards, { Object = card, Title = title or "" })
+end
 
 function Tab:_card(height, accentColor)
 	local scope = self.Scope
-	local bgGoal = scope:Value(THEME.CardBg)
-	local bg = scope:Tween(bgGoal, ANIM.Hover)
-	local strokeGoal = scope:Value(0.9)
-	local strokeT = scope:Tween(strokeGoal, ANIM.Hover)
+	local hover = scope:Value(false)
+	local pressed = scope:Value(false)
+
+	local bgGoal = scope:Computed(function(use)
+		if use(pressed) then
+			return THEME.CardPressed
+		elseif use(hover) then
+			return THEME.CardHover
+		end
+		return THEME.CardBg
+	end)
+	local bg = scope:Tween(bgGoal, MOTION.Fast)
+
+	local strokeGoal = scope:Computed(function(use)
+		return use(hover) and THEME.StrokeHover or THEME.StrokeIdle
+	end)
+	local strokeT = scope:Tween(strokeGoal, MOTION.Fast)
+
 	local scaleGoal = scope:Value(1)
-	local scale = scope:Tween(scaleGoal, ANIM.Press)
+	local scale = scope:Tween(scaleGoal, MOTION.Fast)
+
+	local shown = scope:Value(0)
+	local fade = scope:Tween(shown, MOTION.Smooth)
 
 	local card = scope:New("Frame")({
+		Name = "Card" .. (#self.Cards + 1),
+		LayoutOrder = #self.Cards + 1,
 		Size = UDim2.new(1, -8, 0, height),
 		BackgroundColor3 = bg,
-		BackgroundTransparency = 0,
+		BackgroundTransparency = scope:Computed(function(use)
+			return 1 - use(fade)
+		end),
 		BorderSizePixel = 0,
 		ClipsDescendants = false,
 		Parent = self.Content,
 		[scope.Children] = {
 			scope:New("UICorner")({ CornerRadius = UDim.new(0, 12) }),
+			scope:New("UIScale")({ Scale = scale }),
 			scope:New("UIStroke")({
-				Color = THEME.Stroke,
+				Color = THEME.StrokeColor,
 				Transparency = strokeT,
 				Thickness = 1,
 				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-			}),
-			scope:New("UIScale")({ Scale = scale }),
-			scope:New("Frame")({
-				Name = "AccentStrip",
-				AnchorPoint = Vector2.new(0, 0.5),
-				Position = UDim2.new(0, 6, 0.5, 0),
-				Size = UDim2.new(0, 3, 1, -22),
-				BackgroundColor3 = accentColor or THEME.CardOff,
-				BorderSizePixel = 0,
 				[scope.Children] = {
-					scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
+					scope:New("UIGradient")({
+						Rotation = 90,
+						Transparency = NumberSequence.new({
+							NumberSequenceKeypoint.new(0, 0),
+							NumberSequenceKeypoint.new(0.35, 0.72),
+							NumberSequenceKeypoint.new(1, 0.85),
+						}),
+					}),
 				},
 			}),
 		},
+		[scope.OnEvent("MouseEnter")] = function()
+			hover:set(true)
+		end,
+		[scope.OnEvent("MouseLeave")] = function()
+			hover:set(false)
+			pressed:set(false)
+			scaleGoal:set(1)
+		end,
+		[scope.OnEvent("InputBegan")] = function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 then
+				pressed:set(true)
+				scaleGoal:set(0.97)
+			end
+		end,
+		[scope.OnEvent("InputEnded")] = function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 then
+				pressed:set(false)
+				scaleGoal:set(1)
+			end
+		end,
 	})
 
-	local strip = card.AccentStrip
-
-	local function hover(on)
-		bgGoal:set(on and THEME.CardHover or THEME.CardBg)
-		strokeGoal:set(on and 0.82 or 0.9)
+	if accentColor ~= nil then
+		scope:New("Frame")({
+			Name = "TopAccent",
+			Position = UDim2.fromOffset(12, 0),
+			Size = UDim2.new(1, -24, 0, 2),
+			BackgroundColor3 = accentColor,
+			BackgroundTransparency = 0.45,
+			BorderSizePixel = 0,
+			Parent = card,
+			[scope.Children] = {
+				scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
+			},
+		})
 	end
 
-	track(scope, card.MouseEnter:Connect(function()
-		hover(true)
-	end))
-	track(scope, card.MouseLeave:Connect(function()
-		hover(false)
-		scaleGoal:set(1)
-	end))
-	track(scope, card.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
-			scaleGoal:set(0.97)
-			bgGoal:set(THEME.CardPressed)
-		end
-	end))
-	track(scope, card.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
-			scaleGoal:set(1)
-			bgGoal:set(THEME.CardBg)
-		end
-	end))
+	task.delay(0.02 * (#self.Cards % 8), function()
+		shown:set(1)
+	end)
 
-	local api = {
-		Card = card,
-		Strip = strip,
-		Bg = bgGoal,
-		Stroke = strokeGoal,
-		Scale = scaleGoal,
-	}
-	return api
+	return { Card = card }
 end
 
 -- ---------------------------------------------------------------------------
@@ -722,34 +989,29 @@ function Tab:AddToggle(opts)
 	local value = opts.Default == true
 	local state = scope:Value(value)
 
-	local fGoal = scope:Value(value and 1 or 0)
-	local f = scope:Tween(fGoal, ANIM.Control)
-	local colorGoal = scope:Value(value and THEME.AccentGreen or THEME.CardOff)
-	local color = scope:Tween(colorGoal, ANIM.Control)
-	local stripGoal = scope:Value(value and THEME.AccentGreen or THEME.CardOff)
-	local strip = scope:Tween(stripGoal, ANIM.Control)
+	local knobGoal = scope:Value(value and 1 or 0)
+	local knob = scope:Tween(knobGoal, MOTION.Fast)
+	local trackGoal = scope:Value(value and THEME.AccentSuccess or THEME.TrackOff)
+	local trackColor = scope:Tween(trackGoal, MOTION.Fast)
 
-	local shell = self:_card(52, strip)
+	local shell = self:_card(52, trackColor)
+	self:_register(shell.Card, opts.Name or "Toggle")
 
 	addText(scope, shell.Card, {
 		Name = "Label",
 		Text = opts.Name or "Toggle",
 		Font = FONT_MEDIUM,
 		TextSize = 14,
-		Position = UDim2.fromOffset(18, 0),
+		Position = UDim2.fromOffset(16, 0),
 		Size = UDim2.new(1, -110, 1, 0),
 	})
 
-	local knobPosition = scope:Computed(function(use)
-		return UDim2.new(0, 2 + use(f) * 18, 0.5, 0)
-	end)
-
-	local track_ = scope:New("Frame")({
+	local switch = scope:New("Frame")({
 		Name = "Switch",
 		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -18, 0.5, 0),
-		Size = UDim2.fromOffset(40, 22),
-		BackgroundColor3 = color,
+		Position = UDim2.new(1, -16, 0.5, 0),
+		Size = UDim2.fromOffset(44, 24),
+		BackgroundColor3 = trackColor,
 		BorderSizePixel = 0,
 		Parent = shell.Card,
 		[scope.Children] = {
@@ -757,7 +1019,9 @@ function Tab:AddToggle(opts)
 			scope:New("Frame")({
 				Name = "Knob",
 				AnchorPoint = Vector2.new(0, 0.5),
-				Position = knobPosition,
+				Position = scope:Computed(function(use)
+					return UDim2.new(0, 3 + use(knob) * 19, 0.5, 0)
+				end),
 				Size = UDim2.fromOffset(18, 18),
 				BackgroundColor3 = THEME.TextPrimary,
 				BorderSizePixel = 0,
@@ -782,9 +1046,8 @@ function Tab:AddToggle(opts)
 		end
 		value = newValue
 		state:set(newValue)
-		fGoal:set(newValue and 1 or 0)
-		colorGoal:set(newValue and THEME.AccentGreen or THEME.CardOff)
-		stripGoal:set(newValue and THEME.AccentGreen or THEME.CardOff)
+		knobGoal:set(newValue and 1 or 0)
+		trackGoal:set(newValue and THEME.AccentSuccess or THEME.TrackOff)
 		if opts.Callback then
 			task.spawn(opts.Callback, newValue)
 		end
@@ -792,11 +1055,11 @@ function Tab:AddToggle(opts)
 
 	controller.Set = set
 
-	shell.Card.InputBegan:Connect(function(input)
+	track(scope, shell.Card.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
 			set(not value)
 		end
-	end)
+	end))
 
 	return controller
 end
@@ -807,79 +1070,79 @@ function Tab:AddSlider(opts)
 	local min = opts.Min or 0
 	local max = opts.Max or 100
 	local step = opts.Step or 1
-	local value = math.clamp(opts.Default or min, min, max)
-	local state = scope:Value(value)
-	local shell = self:_card(64, THEME.AccentBlue)
+	local value = opts.Default or min
 
+	local state = scope:Value(value)
 	local fill = scope:Value((value - min) / math.max(max - min, 1e-6))
-	local fillTween = scope:Tween(fill, ANIM.Control)
-	local thumbScaleGoal = scope:Value(1)
-	local thumbScale = scope:Tween(thumbScaleGoal, ANIM.Press)
+	local fillTween = scope:Tween(fill, MOTION.Fast)
+
+	local shell = self:_card(66, nil)
+	self:_register(shell.Card, opts.Name or "Slider")
 
 	addText(scope, shell.Card, {
 		Name = "Label",
 		Text = opts.Name or "Slider",
 		Font = FONT_MEDIUM,
 		TextSize = 14,
-		Position = UDim2.fromOffset(18, 8),
+		Position = UDim2.fromOffset(16, 10),
 		Size = UDim2.new(1, -120, 0, 18),
 	})
 
 	local valueText = addText(scope, shell.Card, {
 		Name = "Value",
 		Text = tostring(value) .. (opts.Suffix or ""),
-		Font = FONT_MEDIUM,
-		TextSize = 13,
-		TextColor3 = THEME.AccentBlue,
+		Font = FONT_MONO,
+		TextSize = 12,
+		TextColor3 = THEME.AccentGlow,
 		TextXAlignment = Enum.TextXAlignment.Right,
-		Position = UDim2.new(1, -18, 0, 8),
-		Size = UDim2.fromOffset(90, 18),
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -16, 0, 11),
+		Size = UDim2.fromOffset(80, 16),
 	})
 
-	local trackBar = scope:New("Frame")({
+	local trackFrame = scope:New("Frame")({
 		Name = "Track",
-		Position = UDim2.fromOffset(18, 38),
-		Size = UDim2.new(1, -36, 0, 8),
-		BackgroundColor3 = THEME.CardOff,
-		BackgroundTransparency = 0.35,
+		Position = UDim2.fromOffset(16, 42),
+		Size = UDim2.new(1, -32, 0, 8),
+		BackgroundColor3 = THEME.TrackOff,
 		BorderSizePixel = 0,
 		Parent = shell.Card,
 		[scope.Children] = {
 			scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
-			scope:New("Frame")({
-				Name = "Fill",
-				Size = scope:Computed(function(use)
-					return UDim2.fromScale(use(fillTween), 1)
-				end),
-				BackgroundColor3 = THEME.AccentBlue,
-				BorderSizePixel = 0,
-				[scope.Children] = {
-					scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
-				},
-			}),
-			scope:New("Frame")({
-				Name = "Thumb",
-				AnchorPoint = Vector2.new(0.5, 0.5),
-				Position = scope:Computed(function(use)
-					return UDim2.fromScale(use(fillTween), 0.5)
-				end),
-				Size = UDim2.fromOffset(14, 14),
-				BackgroundColor3 = THEME.TextPrimary,
-				BorderSizePixel = 0,
-				[scope.Children] = {
-					scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
-					scope:New("UIScale")({ Scale = thumbScale }),
-				},
-			}),
 		},
 	})
 
-	addIcon(scope, shell.Card, {
-		Icon = "SliderRight",
-		Size = UDim2.fromOffset(10, 10),
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -10, 0, 42),
-		ImageColor3 = THEME.TextMuted,
+	local bar = scope:New("Frame")({
+		Name = "Fill",
+		Size = scope:Computed(function(use)
+			return UDim2.fromScale(use(fillTween), 1)
+		end),
+		BackgroundColor3 = THEME.AccentPrimary,
+		BorderSizePixel = 0,
+		Parent = trackFrame,
+		[scope.Children] = {
+			scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
+		},
+	})
+
+	local thumb = scope:New("Frame")({
+		Name = "Thumb",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = scope:Computed(function(use)
+			return UDim2.fromScale(use(fillTween), 0.5)
+		end),
+		Size = UDim2.fromOffset(16, 16),
+		BackgroundColor3 = THEME.TextPrimary,
+		BorderSizePixel = 0,
+		Parent = trackFrame,
+		[scope.Children] = {
+			scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
+			scope:New("UIStroke")({
+				Color = THEME.AccentGlow,
+				Transparency = 0.4,
+				Thickness = 1,
+			}),
+		},
 	})
 
 	local function quantize(raw)
@@ -902,8 +1165,8 @@ function Tab:AddSlider(opts)
 
 	local function updateFromInput()
 		local mouse = UIS:GetMouseLocation()
-		local topLeft = trackBar.AbsolutePosition
-		local width_ = trackBar.AbsoluteSize.X
+		local topLeft = trackFrame.AbsolutePosition
+		local width_ = trackFrame.AbsoluteSize.X
 		if width_ <= 0 then
 			return
 		end
@@ -911,10 +1174,9 @@ function Tab:AddSlider(opts)
 		set(min + (max - min) * alpha)
 	end
 
-	track(scope, trackBar.InputBegan:Connect(function(input)
+	track(scope, trackFrame.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
 			dragging = true
-			thumbScaleGoal:set(1.12)
 			updateFromInput()
 		end
 	end))
@@ -926,14 +1188,13 @@ function Tab:AddSlider(opts)
 	track(scope, UIS.InputEnded:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
 			dragging = false
-			thumbScaleGoal:set(1)
 		end
 	end))
 
 	return {
 		State = state,
-		Set = function(v)
-			set(v)
+		Set = function(newValue)
+			set(newValue)
 		end,
 		Get = function()
 			return value
@@ -947,44 +1208,48 @@ function Tab:AddAccordion(opts)
 	local options = opts.Options or { "Option 1" }
 	local selected = opts.Default or options[1]
 	local state = scope:Value(selected)
-	local rowHeight = 34
+	local rowHeight = 32
 	local open = false
 
-	local shell = self:_card(52, THEME.AccentBlue)
+	local shell = self:_card(52, nil)
+	self:_register(shell.Card, opts.Name or "Select")
 
 	addText(scope, shell.Card, {
 		Name = "Label",
 		Text = opts.Name or "Select",
 		Font = FONT_MEDIUM,
 		TextSize = 14,
-		Position = UDim2.fromOffset(18, 0),
+		Position = UDim2.fromOffset(16, 0),
 		Size = UDim2.new(1, -150, 1, 0),
 	})
 
 	local valueText = addText(scope, shell.Card, {
 		Name = "Value",
 		Text = tostring(selected),
-		Font = FONT_REGULAR,
+		Font = FONT_MONO,
 		TextSize = 12,
-		TextColor3 = THEME.TextMuted,
+		TextColor3 = THEME.TextSecondary,
 		TextXAlignment = Enum.TextXAlignment.Right,
 		Position = UDim2.new(1, -48, 0, 0),
-		Size = UDim2.fromOffset(110, 52),
+		Size = UDim2.fromOffset(120, 52),
 	})
 
-	local chevronRotation = scope:Value(0)
+	local chevronGoal = scope:Value(0)
+	local chevron = scope:Tween(chevronGoal, MOTION.Fast)
 	addIcon(scope, shell.Card, {
 		Name = "Chevron",
 		Icon = "Chevron",
 		Size = UDim2.fromOffset(12, 12),
 		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -18, 0, 26),
+		Position = UDim2.new(1, -16, 0, 26),
 		ImageColor3 = THEME.TextMuted,
-		Rotation = chevronRotation,
+		Rotation = scope:Computed(function(use)
+			return use(chevron) * 180
+		end),
 	})
 
 	local heightGoal = scope:Value(0)
-	local height_ = scope:Tween(heightGoal, ANIM.Control)
+	local height_ = scope:Tween(heightGoal, MOTION.Glide)
 
 	local optionsFrame = scope:New("Frame")({
 		Name = "Options",
@@ -1002,8 +1267,8 @@ function Tab:AddAccordion(opts)
 				SortOrder = Enum.SortOrder.LayoutOrder,
 			}),
 			scope:New("UIPadding")({
-				PaddingLeft = UDim.new(0, 18),
-				PaddingRight = UDim.new(0, 18),
+				PaddingLeft = UDim.new(0, 16),
+				PaddingRight = UDim.new(0, 16),
 				PaddingBottom = UDim.new(0, 8),
 			}),
 		},
@@ -1013,7 +1278,7 @@ function Tab:AddAccordion(opts)
 	for index, option in ipairs(options) do
 		local isSelected = option == selected
 		local dotGoal = scope:Value(isSelected and 1 or 0)
-		local dot = scope:Tween(dotGoal, ANIM.Control)
+		local dot = scope:Tween(dotGoal, MOTION.Fast)
 		local row = scope:New("TextButton")({
 			Name = "Option" .. index,
 			LayoutOrder = index,
@@ -1041,7 +1306,7 @@ function Tab:AddAccordion(opts)
 					AnchorPoint = Vector2.new(1, 0.5),
 					Position = UDim2.new(1, -12, 0.5, 0),
 					Size = UDim2.fromOffset(8, 8),
-					BackgroundColor3 = THEME.AccentBlue,
+					BackgroundColor3 = THEME.AccentPrimary,
 					BackgroundTransparency = scope:Computed(function(use)
 						return 1 - use(dot)
 					end),
@@ -1052,76 +1317,67 @@ function Tab:AddAccordion(opts)
 				}),
 			},
 		})
-		rows[index] = { Button = row, Dot = dotGoal, Name = option }
-	end
 
-	local controller = {
-		State = state,
-		Get = function()
-			return selected
-		end,
-	}
-
-	local function set(newValue, silent)
-		for _, row in ipairs(rows) do
-			row.Dot:set(row.Name == newValue and 1 or 0)
-		end
-		if newValue ~= selected then
-			selected = newValue
-			state:set(newValue)
-			valueText.Text = tostring(newValue)
-			if not silent and opts.Callback then
-				task.spawn(opts.Callback, newValue)
+		track(scope, row.Activated:Connect(function()
+			selected = option
+			state:set(option)
+			valueText.Text = tostring(option)
+			for otherIndex, otherRow in ipairs(rows) do
+				rows[otherIndex].goal:set(otherIndex == index and 1 or 0)
 			end
-		end
-	end
-
-	controller.Set = set
-
-	for _, row in ipairs(rows) do
-		row.Button.Activated:Connect(function()
-			set(row.Name)
-			if opts.CloseOnSelect ~= false then
+			if opts.Callback then
+				task.spawn(opts.Callback, option)
+			end
+			-- close after selecting (inline accordion stays inside the layout)
+			if open then
 				open = false
 				heightGoal:set(0)
-				chevronRotation:set(0)
+				chevronGoal:set(0)
+				shell.Card.Size = UDim2.new(1, -8, 0, 52)
 			end
-		end)
+		end))
+
+		table.insert(rows, { Row = row, goal = dotGoal })
 	end
 
 	local function toggleOpen()
 		open = not open
-		local total = #options * rowHeight + 8
-		heightGoal:set(open and total or 0)
-		chevronRotation:set(open and 180 or 0)
+		heightGoal:set(open and (#options * rowHeight + 8) or 0)
+		chevronGoal:set(open and 1 or 0)
+		local target = 52 + (open and (#options * rowHeight + 8) or 0)
+		shell.Card.Size = UDim2.new(1, -8, 0, target)
 	end
 
-	shell.Card.InputBegan:Connect(function(input)
+	track(scope, shell.Card.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 then
 			toggleOpen()
 		end
-	end)
-
-	-- keep the card tall enough while the options are open
-	track(scope, optionsFrame:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-		shell.Card.Size = UDim2.new(1, -8, 0, 52 + optionsFrame.AbsoluteSize.Y)
 	end))
-
-	return controller
+	return {
+		State = state,
+		Set = function(option)
+			state:set(option)
+			valueText.Text = tostring(option)
+		end,
+		Get = function()
+			return selected
+		end,
+	}
 end
 
 function Tab:AddButton(opts)
 	opts = opts or {}
 	local scope = self.Scope
-	local shell = self:_card(46, THEME.AccentBlue)
+	local shell = self:_card(46, nil)
+	self:_register(shell.Card, opts.Name or "Button")
 
 	addText(scope, shell.Card, {
 		Name = "Label",
 		Text = opts.Name or "Button",
 		Font = FONT_MEDIUM,
 		TextSize = 14,
-		Position = UDim2.fromOffset(18, 0),
-		Size = UDim2.new(1, -40, 1, 0),
+		Position = UDim2.fromOffset(16, 0),
+		Size = UDim2.new(1, -44, 1, 0),
 	})
 
 	addIcon(scope, shell.Card, {
@@ -1129,34 +1385,35 @@ function Tab:AddButton(opts)
 		Size = UDim2.fromOffset(12, 12),
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -16, 0.5, 0),
-		ImageColor3 = THEME.AccentBlue,
+		ImageColor3 = THEME.AccentPrimary,
 	})
 
-	shell.Card.InputBegan:Connect(function(input)
+	track(scope, shell.Card.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 and opts.Callback then
 			task.spawn(opts.Callback)
 		end
-	end)
+	end))
 
 	return shell.Card
 end
 
 -- ---------------------------------------------------------------------------
--- display components (added for the Intel / World / Utility tabs)
+-- display components
 -- ---------------------------------------------------------------------------
 
--- A plain text row, no card. Use for section titles or single values.
 function Tab:AddLabel(opts)
 	opts = opts or {}
 	local scope = self.Scope
 	local label = addText(scope, self.Content, {
 		Name = opts.Name or "Label",
 		Text = opts.Text or "",
-		Font = opts.Bold and FONT_BOLD or (opts.Muted and FONT_REGULAR or FONT_MEDIUM),
-		TextSize = opts.Size or (opts.Bold and 13 or 12),
-		TextColor3 = opts.Color or (opts.Bold and THEME.TextPrimary or THEME.TextMuted),
+		Font = opts.Bold and FONT_BOLD or FONT_REGULAR,
+		TextSize = opts.Size or (opts.Bold and 12 or 12),
+		TextColor3 = opts.Color or (opts.Bold and THEME.TextSecondary or THEME.TextMuted),
 		Size = UDim2.new(1, -8, 0, opts.Height or 18),
 	})
+	self:_register(label, opts.Text or opts.Name or "")
+	label.LayoutOrder = #self.Cards
 	return {
 		Object = label,
 		Set = function(text)
@@ -1165,31 +1422,31 @@ function Tab:AddLabel(opts)
 	}
 end
 
--- A card that shows a list of rows: left text + right text, updated by SetRows.
 function Tab:AddList(opts)
 	opts = opts or {}
 	local scope = self.Scope
 	local maxRows = opts.MaxRows or 12
 	local rowHeight = opts.RowHeight or 20
-	local shell = self:_card(44, opts.Accent == false and THEME.CardOff or THEME.AccentBlue)
+	local shell = self:_card(44, nil)
+	self:_register(shell.Card, opts.Title or "List")
 
 	addText(scope, shell.Card, {
 		Name = "Header",
 		Text = opts.Title or "List",
 		Font = FONT_MEDIUM,
 		TextSize = 13,
-		Position = UDim2.fromOffset(18, 0),
+		Position = UDim2.fromOffset(16, 0),
 		Size = UDim2.new(1, -120, 0, 40),
 	})
 
 	local countLabel = addText(scope, shell.Card, {
 		Name = "Count",
 		Text = "",
-		Font = FONT_REGULAR,
+		Font = FONT_MONO,
 		TextSize = 11,
 		TextColor3 = THEME.TextMuted,
 		TextXAlignment = Enum.TextXAlignment.Right,
-		Position = UDim2.new(1, -18, 0, 0),
+		Position = UDim2.new(1, -16, 0, 0),
 		Size = UDim2.fromOffset(80, 40),
 	})
 
@@ -1229,15 +1486,16 @@ function Tab:AddList(opts)
 			local row = Instance.new("Frame")
 			row.Name = "Row" .. index
 			row.LayoutOrder = index
-			row.Size = UDim2.new(1, -36, 0, rowHeight)
-			row.BackgroundTransparency = 1
+			row.Size = UDim2.new(1, -32, 0, rowHeight)
+			row.BackgroundColor3 = THEME.CardPressed
+			row.BackgroundTransparency = data.Selected and 0.55 or 1
 			row.BorderSizePixel = 0
 			row.Parent = rowsFrame
 
 			local left = Instance.new("TextLabel")
 			left.BackgroundTransparency = 1
-			left.Size = UDim2.new(1, -78, 1, 0)
-			left.Position = UDim2.fromOffset(18, 0)
+			left.Size = UDim2.new(1, -104, 1, 0)
+			left.Position = UDim2.fromOffset(16, 0)
 			left.Font = FONT_REGULAR
 			left.TextSize = 12
 			left.TextXAlignment = Enum.TextXAlignment.Left
@@ -1250,13 +1508,37 @@ function Tab:AddList(opts)
 			right.BackgroundTransparency = 1
 			right.AnchorPoint = Vector2.new(1, 0)
 			right.Position = UDim2.new(1, -2, 0, 0)
-			right.Size = UDim2.fromOffset(84, rowHeight)
-			right.Font = FONT_MEDIUM
-			right.TextSize = 12
+			right.Size = UDim2.fromOffset(110, rowHeight)
+			right.Font = FONT_MONO
+			right.TextSize = 11
 			right.TextXAlignment = Enum.TextXAlignment.Right
 			right.TextColor3 = data.RightColor or THEME.TextMuted
 			right.Text = tostring(data.Right or "")
 			right.Parent = row
+
+			local handler = data.OnClick or opts.OnClick
+			if handler then
+				local click = Instance.new("TextButton")
+				click.Name = "Hit"
+				click.Size = UDim2.fromScale(1, 1)
+				click.BackgroundTransparency = 1
+				click.BorderSizePixel = 0
+				click.AutoButtonColor = false
+				click.Text = ""
+				click.Parent = row
+				click.MouseEnter:Connect(function()
+					row.BackgroundTransparency = 0.7
+				end)
+				click.MouseLeave:Connect(function()
+					row.BackgroundTransparency = data.Selected and 0.55 or 1
+				end)
+				click.Activated:Connect(function()
+					local ok, err = pcall(handler, data, index)
+					if not ok then
+						warn("[decayclient] list OnClick failed: " .. tostring(err))
+					end
+				end)
+			end
 
 			table.insert(liveRows, row)
 		end
@@ -1280,25 +1562,26 @@ function Tab:AddRadar(opts)
 	opts = opts or {}
 	local scope = self.Scope
 	local size = opts.Size or 220
-	local shell = self:_card(size + 38, THEME.AccentBlue)
+	local shell = self:_card(size + 38, nil)
+	self:_register(shell.Card, opts.Title or "Radar")
 
 	addText(scope, shell.Card, {
 		Name = "Header",
 		Text = opts.Title or "Radar",
 		Font = FONT_MEDIUM,
 		TextSize = 13,
-		Position = UDim2.fromOffset(18, 0),
+		Position = UDim2.fromOffset(16, 0),
 		Size = UDim2.new(1, -140, 0, 36),
 	})
 
 	local rangeLabel = addText(scope, shell.Card, {
 		Name = "Range",
 		Text = "300m",
-		Font = FONT_REGULAR,
+		Font = FONT_MONO,
 		TextSize = 11,
 		TextColor3 = THEME.TextMuted,
 		TextXAlignment = Enum.TextXAlignment.Right,
-		Position = UDim2.new(1, -18, 0, 0),
+		Position = UDim2.new(1, -16, 0, 0),
 		Size = UDim2.fromOffset(100, 36),
 	})
 
@@ -1307,14 +1590,14 @@ function Tab:AddRadar(opts)
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0, 38),
 		Size = UDim2.fromOffset(size, size),
-		BackgroundColor3 = THEME.PanelBg,
+		BackgroundColor3 = THEME.InputBg,
 		BorderSizePixel = 0,
 		ClipsDescendants = true,
 		Parent = shell.Card,
 		[scope.Children] = {
 			scope:New("UICorner")({ CornerRadius = UDim.new(0, 10) }),
 			scope:New("UIStroke")({
-				Color = THEME.Stroke,
+				Color = THEME.StrokeColor,
 				Transparency = 0.9,
 				Thickness = 1,
 				ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
@@ -1356,8 +1639,8 @@ function Tab:AddRadar(opts)
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromScale(1, 0),
-		BackgroundColor3 = THEME.CardOff,
-		BackgroundTransparency = 0.7,
+		BackgroundColor3 = THEME.TrackOff,
+		BackgroundTransparency = 0.65,
 		BorderSizePixel = 0,
 		Parent = markers,
 	})
@@ -1366,8 +1649,8 @@ function Tab:AddRadar(opts)
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromScale(0, 1),
-		BackgroundColor3 = THEME.CardOff,
-		BackgroundTransparency = 0.7,
+		BackgroundColor3 = THEME.TrackOff,
+		BackgroundTransparency = 0.65,
 		BorderSizePixel = 0,
 		Parent = markers,
 	})
@@ -1383,8 +1666,8 @@ function Tab:AddRadar(opts)
 		[scope.Children] = {
 			scope:New("UICorner")({ CornerRadius = UDim.new(1, 0) }),
 			scope:New("UIStroke")({
-				Color = THEME.CardOff,
-				Transparency = 0.75,
+				Color = THEME.TrackOff,
+				Transparency = 0.6,
 				Thickness = 1,
 			}),
 		},
@@ -1409,7 +1692,7 @@ function Tab:AddRadar(opts)
 			dot.AnchorPoint = Vector2.new(0.5, 0.5)
 			dot.Position = UDim2.fromScale(0.5 + (marker.X or 0) * 0.5, 0.5 + (marker.Y or 0) * 0.5)
 			dot.Size = UDim2.fromOffset(marker.Size or 5, marker.Size or 5)
-			dot.BackgroundColor3 = marker.Color or THEME.AccentBlue
+			dot.BackgroundColor3 = marker.Color or THEME.AccentPrimary
 			dot.BorderSizePixel = 0
 			dot.Parent = markers
 			local corner = Instance.new("UICorner")
@@ -1419,7 +1702,7 @@ function Tab:AddRadar(opts)
 		end
 	end
 
-	local api = {
+	return {
 		Object = shell.Card,
 		SetRange = function(text)
 			rangeLabel.Text = tostring(text)
@@ -1434,8 +1717,6 @@ function Tab:AddRadar(opts)
 		end,
 		SetMarkers = setMarkers,
 	}
-
-	return api
 end
 
 return Library
