@@ -33,7 +33,7 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 - Aim part (Head / UpperTorso / LowerTorso / HumanoidRootPart)
 - FOV circle
 - **Skip wounded** (ไม่ล็อกเป้าคนที่ downed)
-- **Steady aim**: ศูนย์ sway/breath/viewmodel + scope sway + recoil multiplier + camera shake (นิ่งสนิทตอนถือ/เล็ง)
+- **Steady aim**: ศูนย์ sway/breath/viewmodel + scope sway + recoil multiplier + ปิด `HeadBob` ใน character + ล็อก `Humanoid.CameraOffset` ทุกเฟรม (นิ่งสนิทตอนถือ/เล็ง/เดิน)
 - **Target priority**: Crosshair / Lowest HP / Closest
 - แก้ team check: `CustomTeam.Value == 0` = ไม่มีทีม (เดิมนับเป็นทีมเดียวกัน ทำให้ไม่ยิงคน solo)
 
@@ -132,7 +132,7 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 - ไอคอนเป็น **Lucide** asset ID (ตรวจทุกตัวผ่าน `thumbnails.roblox.com` แล้ว state = Completed และภาพเป็นสีขาวล้วน จึงย้อมสีด้วย `ImageColor3` ได้): header, ปุ่ม minimize/expand/close, chevron ของ accordion, ปุ่ม slider, tab, ปุ่ม action
 - UI ใช้ **Linear / Raycast Precision** ตาม skill `roblox-fusion-linear-ui` (THEME / MOTION / B1 sidebar / C1 cards / T1 / S1 / O1 / A4+F2 / quick search / keybind pill / toast)
 - Player ESP / Highlight / held-item model ใช้ **reconcile timer** (1.5s / 2s) ทำให้ผู้เล่นที่เพิ่งเข้า, เกิดใหม่, หรือ stream เข้ามาทีหลังได้ ESP ครบโดยไม่ต้องกด toggle ใหม่
-- Steady aim: ศูนย์ `GunSystem.ViewmodelMotion.CONFIG` (bob/breath/look/aim roll), `ItemData.Scope.Sway*`, attributes `ScopeSwayAmount/RecoilMultiplier` และ `Humanoid.CameraOffset` — คืนค่าเดิมเมื่อปิด
+- Steady aim: ศูนย์ `GunSystem.ViewmodelMotion.CONFIG` (bob/breath/look/aim roll), `ItemData.Scope.Sway*`, attributes `ScopeSwayAmount/RecoilMultiplier`, ปิด `HeadBob` (character) และ zero `Humanoid.CameraOffset` ทุก RenderStep — คืนค่าเดิมเมื่อปิด
 - Loot/Resources ใช้ root แบบประกอบเฉพาะที่มีจริง (กัน bug `ipairs` หยุดที่ `nil` เมื่อบางโฟลเดอร์ไม่มีในรอบนั้น)
 - Fullbright: เกมมี `Players/0268_TimeChanger.luau` ที่ tween `Brightness/Ambient/FogColor` และ `Atmosphere.Density` ทุกครั้งที่เวลา/อากาศเปลี่ยน → ตัว client จึง disable `TimeChanger`, ถอด `Atmosphere`, และ enforce ค่าแสงซ้ำ (property change + 0.5s loop) แล้วคืนค่าทั้งหมดเมื่อปิด
 - Fusion 0.3 ถอด `StateObject:get()` ออกแล้ว — โค้ดอ่านค่าผ่าน `Fusion.peek`
@@ -167,7 +167,7 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tests\run_gamedata_test.ps1   # 98 checks
-powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 136 checks (mock datamodel)
+powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 138 checks (mock datamodel)
 powershell -ExecutionPolicy Bypass -File tests\run_feed_test.ps1       # 44 checks
 ```
 

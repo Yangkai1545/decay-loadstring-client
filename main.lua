@@ -687,7 +687,45 @@ local steadyAim = {
 	token = 0,
 	motionBackup = nil,
 	scopeBackup = nil,
+	headBobDisabled = {},
+	renderBound = false,
 }
+
+local STEADY_RENDER_NAME = "decay-steady-aim"
+
+local function steadyDisableHeadBob()
+	local character = LocalPlayer.Character
+	if character == nil then
+		return
+	end
+	for _, descendant in ipairs(character:GetDescendants()) do
+		if descendant.Name == "HeadBob" and descendant:IsA("LocalScript") and not descendant.Disabled then
+			descendant.Disabled = true
+			table.insert(steadyAim.headBobDisabled, descendant)
+		end
+	end
+end
+
+local function steadyZeroCameraOffset()
+	local character = LocalPlayer.Character
+	if character == nil then
+		return
+	end
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		local offset = humanoid.CameraOffset
+		if offset ~= nil and offset.Magnitude > 0.00001 then
+			humanoid.CameraOffset = Vector3.zero
+		end
+	end
+end
+
+local function steadyRender()
+	if not steadyAim.enabled then
+		return
+	end
+	steadyZeroCameraOffset()
+end
 
 local STEADY_MOTION_ZERO = {
 	"StrafeRoll",
@@ -710,6 +748,7 @@ local function steadyApply()
 	if not steadyAim.enabled then
 		return
 	end
+	steadyDisableHeadBob()
 	local roots = {}
 	local camera = workspace.CurrentCamera
 	if camera then
@@ -804,6 +843,13 @@ local function steadyAimOn()
 			task.wait(0.15)
 		end
 	end)
+
+	if not steadyAim.renderBound then
+		local ok = pcall(function()
+			RunService:BindToRenderStep(STEADY_RENDER_NAME, Enum.RenderPriority.Camera.Value + 10, steadyRender)
+		end)
+		steadyAim.renderBound = ok
+	end
 end
 
 local function steadyAimOff()
@@ -812,6 +858,22 @@ local function steadyAimOff()
 	end
 	steadyAim.enabled = false
 	steadyAim.token += 1
+
+	if steadyAim.renderBound then
+		pcall(function()
+			RunService:UnbindFromRenderStep(STEADY_RENDER_NAME)
+		end)
+		steadyAim.renderBound = false
+	end
+
+	for _, headBob in ipairs(steadyAim.headBobDisabled) do
+		pcall(function()
+			if headBob.Parent ~= nil and headBob:IsA("LocalScript") then
+				headBob.Disabled = false
+			end
+		end)
+	end
+	steadyAim.headBobDisabled = {}
 
 	if steadyAim.motionBackup then
 		pcall(function()

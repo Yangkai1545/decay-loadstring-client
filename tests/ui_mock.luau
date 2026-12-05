@@ -942,6 +942,11 @@ end
 local LocalPlayer = makePlayer("Tester", 555, Vector3.new(0, 0, 0))
 local Enemy = makePlayer("Enemy", 777, Vector3.new(50, 0, 50))
 
+local headBob = Instance.new("LocalScript")
+headBob.Name = "HeadBob"
+headBob.Disabled = false
+headBob.Parent = LocalPlayer.Character
+
 -- steady-aim viewmodel (attributes live on camera descendants)
 local viewModel = Instance.new("Model")
 viewModel.Name = "ViewModel"

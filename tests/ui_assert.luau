@@ -441,7 +441,9 @@ fireButton("Steady aim (no sway / recoil)")
 RunService.Heartbeat:Fire(0.2)
 check(viewModel:GetAttribute("ScopeSwayAmount") == 0, "steady aim zeroes scope sway")
 check(viewModel:GetAttribute("RecoilMultiplier") == 0, "steady aim zeroes recoil multiplier")
+check(headBob.Disabled == true, "steady aim disables HeadBob")
 fireButton("Steady aim (no sway / recoil)")
+check(headBob.Disabled == false, "steady aim restores HeadBob when off")
 
 local distanceBillboard = findIn(Workspace, function(instance)
 	return instance.Name == "decay_esp"
