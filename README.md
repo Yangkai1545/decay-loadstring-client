@@ -95,3 +95,19 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 - ยังไม่ได้ทดสอบใน Roblox client จริง: ที่ทดสอบคือ compile (Luau), รัน `CreateWindow`/ทุก component ด้วย mock runtime, และรัน `main.lua` ทั้งไฟล์บน mock game tree (คลิกเปิดทุก toggle → tick heartbeat 4 รอบ → `Unload`) โดยไม่มี error
 - Fusion เป็น MIT license — © 2023 Elttob (<https://github.com/Elttob/Fusion>)
 - RemoteSpy ไม่ได้อยู่ใน repo นี้แล้ว — แยกไปอยู่ที่ `C:\decay\remotespy\` (เครื่องมือเดี่ยว ใช้ F3 ไม่ชนกับ client)
+
+---
+
+## Dump feed (decayfeed v1)
+
+The client is also the consumer of the workspace dump bus, so a dump finished by
+`remotespy` or `solara-dumper` shows up here instead of going unnoticed.
+
+| File | Role |
+|---|---|
+| `datafeed.lua` | the bus: publish / rescan / unseen / onChanged, plus `decayfeed/index.tsv` persistence. Exposed as `getgenv().DecayFeed`, loaded by `bootstrap.lua` before `main.lua` |
+| `main.lua` | Utility tab: "Dump feed" card (newest first, `+` = unseen), a notice banner when something new arrives, "Refresh dump feed" and "Mark dump feed seen" buttons |
+
+- also watches its own `decayfeed/index.tsv` every 5 s, so a dump made in an earlier session (or by a PC tool) is reported on the next boot
+- without `writefile` the bus still runs in memory for the current session
+- test: `powershell -File tests\run_feed_test.ps1` (29 checks, luau CLI, no Roblox needed)

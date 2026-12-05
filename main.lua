@@ -1334,7 +1334,7 @@ intel:AddToggle({
 	Callback = function(value)
 		state.radar = value
 		if not value then
-			radar:SetMarkers({})
+			radar.SetMarkers({})
 		end
 	end,
 })
@@ -1357,7 +1357,7 @@ intel:AddToggle({
 	Callback = function(value)
 		state.teamHUD = value
 		if not value then
-			teamList:SetRows({})
+			teamList.SetRows({})
 		end
 	end,
 })
@@ -1368,7 +1368,7 @@ intel:AddToggle({
 	Callback = function(value)
 		state.survivalHUD = value
 		if not value then
-			survivalList:SetRows({})
+			survivalList.SetRows({})
 		end
 	end,
 })
@@ -1379,7 +1379,7 @@ intel:AddToggle({
 	Callback = function(value)
 		state.trackers = value
 		if not value then
-			trackerList:SetRows({})
+			trackerList.SetRows({})
 		end
 	end,
 })
@@ -1388,7 +1388,7 @@ local baseList = intel:AddList({ Title = "Nearest Base", MaxRows = 8 })
 intel:AddButton({
 	Name = "Scan nearest base",
 	Callback = function()
-		baseList:SetRows(baseRows())
+		baseList.SetRows(baseRows())
 	end,
 })
 
@@ -1463,7 +1463,7 @@ world:AddToggle({
 		state.structureESP = value
 		if not value then
 			clearWorldEsp("structure")
-			structureList:SetRows({})
+			structureList.SetRows({})
 		end
 	end,
 })
@@ -1519,7 +1519,7 @@ local itemList = utility:AddList({ Title = "Item values", MaxRows = 10 })
 utility:AddButton({
 	Name = "Scan item values",
 	Callback = function()
-		itemList:SetRows(itemValueRows())
+		itemList.SetRows(itemValueRows())
 	end,
 })
 
@@ -1527,7 +1527,139 @@ local blueprintList = utility:AddList({ Title = "Blueprints", MaxRows = 10 })
 utility:AddButton({
 	Name = "List blueprints",
 	Callback = function()
-		blueprintList:SetRows(blueprintRows())
+		blueprintList.SetRows(blueprintRows())
+	end,
+})
+
+-- dump feed (decayfeed contract v1) -------------------------------------------
+-- remotespy / solara-dumper publish here when a dump finishes; this card shows
+-- what arrived, when it arrived and how big it was, and a notice pops when
+-- something new shows up. Full contract: datafeed.lua header.
+local feed = (genv and genv().DecayFeed) or nil
+local feedHandle = nil
+local feedNoticeFrame = nil
+local feedNoticeLabel = nil
+local feedNoticeToken = 0
+
+local function hideFeedNotice(token)
+	if feedNoticeFrame == nil or token ~= feedNoticeToken then
+		return
+	end
+	feedNoticeFrame.Visible = false
+end
+
+local function showFeedNotice(text)
+	if feedNoticeFrame == nil then
+		local frame = Instance.new("Frame")
+		frame.Name = "decayFeedNotice"
+		frame.AnchorPoint = Vector2.new(0.5, 0)
+		frame.Position = UDim2.new(0.5, 0, 0, 12)
+		frame.Size = UDim2.fromOffset(380, 34)
+		frame.BackgroundColor3 = Color3.fromRGB(28, 28, 30)
+		frame.BackgroundTransparency = 0.12
+		frame.BorderSizePixel = 0
+		frame.Visible = false
+		frame.ZIndex = 40
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 8)
+		corner.Parent = frame
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromHex(THEME.AccentGreen)
+		stroke.Thickness = 1
+		stroke.Transparency = 0.45
+		stroke.Parent = frame
+
+		local label = Instance.new("TextLabel")
+		label.BackgroundTransparency = 1
+		label.Position = UDim2.fromOffset(10, 0)
+		label.Size = UDim2.new(1, -20, 1, 0)
+		label.Font = Enum.Font.GothamMedium
+		label.TextSize = 13
+		label.TextColor3 = Color3.fromHex(THEME.TextPrimary)
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.TextTruncate = Enum.TextTruncate.AtEnd
+		label.Text = ""
+		label.Parent = frame
+
+		local ok = pcall(function()
+			frame.Parent = gui
+		end)
+		if not ok then
+			frame:Destroy()
+			return
+		end
+		feedNoticeFrame = frame
+		feedNoticeLabel = label
+	end
+
+	feedNoticeToken += 1
+	feedNoticeLabel.Text = text
+	feedNoticeFrame.Visible = true
+	task.delay(7, hideFeedNotice, feedNoticeToken)
+	print("[decayfeed] " .. text)
+end
+
+local feedStatusLabel = utility:AddLabel({
+	Name = "FeedStatus",
+	Bold = true,
+	Text = "Dump feed: ...",
+})
+local feedList = utility:AddList({ Title = "Dump feed (newest first)", MaxRows = 8 })
+
+local function refreshFeed()
+	if feed == nil then
+		return
+	end
+	pcall(function()
+		feedStatusLabel.Set("Dump feed: " .. tostring(feed.statusText()))
+		feedList.SetRows(feed.rows(8))
+	end)
+end
+
+if feed == nil then
+	feedStatusLabel.Set("Dump feed: no datafeed.lua (getgenv().DecayFeed missing)")
+else
+	refreshFeed()
+	local unseen = {}
+	if type(feed.unseen) == "function" then
+		local okUnseen, result = pcall(feed.unseen)
+		if okUnseen and type(result) == "table" then
+			unseen = result
+		end
+	end
+	if #unseen > 0 then
+		local newest = unseen[1]
+		showFeedNotice(string.format("มี dump ใหม่ %d รายการ · %s: %s", #unseen, newest.source, newest.summary))
+	end
+	if type(feed.onChanged) == "function" then
+		feedHandle = feed.onChanged(function(entry)
+			refreshFeed()
+			if entry then
+				showFeedNotice(string.format("ข้อมูลใหม่จาก %s · %s", entry.source, entry.summary))
+			end
+		end)
+	end
+end
+
+utility:AddButton({
+	Name = "Refresh dump feed",
+	Callback = function()
+		if feed and type(feed.rescan) == "function" then
+			pcall(feed.rescan)
+		end
+		refreshFeed()
+	end,
+})
+
+utility:AddButton({
+	Name = "Mark dump feed seen",
+	Callback = function()
+		if feed and type(feed.markSeen) == "function" then
+			pcall(feed.markSeen)
+		end
+		refreshFeed()
 	end,
 })
 
@@ -1562,6 +1694,13 @@ local function Unload()
 		pcall(setFullbright, false)
 	end
 
+	if feedHandle and type(feedHandle.disconnect) == "function" then
+		pcall(function()
+			feedHandle:disconnect()
+		end)
+		feedHandle = nil
+	end
+
 	for _, connection in ipairs(connections) do
 		pcall(function()
 			connection:Disconnect()
@@ -1585,7 +1724,7 @@ local function Unload()
 end
 
 if genv then
-	genv().DecayClient = { Unload = Unload }
+	genv().DecayClient = { Unload = Unload, Feed = feed }
 end
 
 -- runtime loops --------------------------------------------------------------
@@ -1623,6 +1762,7 @@ local refreshAccumulator = 0
 local hudAccumulator = 0
 local worldAccumulator = 0
 local overlayAccumulator = 0
+local feedAccumulator = 0
 local fpsSmooth = 60
 
 track(RunService.Heartbeat:Connect(function(dt)
@@ -1708,16 +1848,16 @@ track(RunService.Heartbeat:Connect(function(dt)
 	if hudAccumulator >= 0.5 then
 		hudAccumulator = 0
 		if state.radar then
-			radar:SetMarkers(radarMarkers(state.radarRange))
+			radar.SetMarkers(radarMarkers(state.radarRange))
 		end
 		if state.teamHUD then
-			teamList:SetRows(teamRows())
+			teamList.SetRows(teamRows())
 		end
 		if state.survivalHUD then
-			survivalList:SetRows(survivalRows())
+			survivalList.SetRows(survivalRows())
 		end
 		if state.trackers then
-			trackerList:SetRows(trackerRows())
+			trackerList.SetRows(trackerRows())
 		end
 	end
 
@@ -1744,7 +1884,7 @@ track(RunService.Heartbeat:Connect(function(dt)
 					return upgrade and (instance.Name .. " (" .. upgrade .. ")") or instance.Name
 				end
 			)
-			structureList:SetRows(countNames(STRUCTURE_NAMES, { deployables, structures }))
+			structureList.SetRows(countNames(STRUCTURE_NAMES, { deployables, structures }))
 		end
 
 		if state.resourceESP then
@@ -1785,6 +1925,16 @@ track(RunService.Heartbeat:Connect(function(dt)
 
 		if state.vehicleESP then
 			buildWorldEsp("vehicle", { "Boat" }, { workspace }, ESP_COLORS.ally, 10, nil)
+		end
+	end
+
+	-- dump feed 5 s: pick up records written by other scripts or earlier sessions
+	-- (in-session publishers arrive instantly through feed.onChanged instead)
+	feedAccumulator = feedAccumulator + dt
+	if feedAccumulator >= 5 then
+		feedAccumulator = 0
+		if feed and type(feed.rescan) == "function" then
+			pcall(feed.rescan)
 		end
 	end
 

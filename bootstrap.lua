@@ -8,6 +8,7 @@ local CONFIG = {
 	BASE_URL = "https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/",
 
 	FUSION = "fusion-0.3-bundle.lua", -- Fusion 0.3 (v0.3-beta) single-file bundle, returns the Fusion table
+	DATA_FEED = "datafeed.lua",       -- dump handoff bus (remotespy / solara-dumper -> client)
 	UI_LIB = "ui_lib.lua",            -- optional, produced in Phase 3 of ruleprompt.md
 	MAIN = "main.lua",                -- optional, produced in Phase 3 of ruleprompt.md
 
@@ -60,6 +61,16 @@ end
 
 -- ui_lib.lua / main.lua are loaded only when they exist in the repo, so this
 -- bootstrap keeps working before Phase 3 is built.
+-- datafeed.lua goes first: dumpers publish into getgenv().DecayFeed and the
+-- client UI reads it, so the bus must exist before main.lua builds the panel.
+local Feed = nil
+local okFeed, feedResult = pcall(loadModule, CONFIG.DATA_FEED)
+if okFeed and type(feedResult) == "table" then
+	Feed = feedResult
+else
+	warn("[decayclient] datafeed.lua failed: " .. tostring(feedResult))
+end
+
 local UI = nil
 local okUI, uiResult = pcall(loadModule, CONFIG.UI_LIB)
 if okUI and type(uiResult) == "table" then
@@ -76,6 +87,7 @@ end
 return {
 	Fusion = Fusion,
 	UI = UI,
+	Feed = Feed,
 	base = base,
 	version = tostring(Fusion.version.major) .. "." .. tostring(Fusion.version.minor),
 }
