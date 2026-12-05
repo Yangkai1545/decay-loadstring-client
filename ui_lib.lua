@@ -1741,6 +1741,172 @@ function Tab:AddRadar(opts)
 	}
 end
 
+-- A grid of inventory-style slots (icon + name + danger outline + count).
+function Tab:AddSlotGrid(opts)
+	opts = opts or {}
+	local scope = self.Scope
+	local columns = opts.Columns or 5
+	local cell = opts.Cell or 54
+	local gap = opts.Gap or 6
+	local shell = self:_card(44 + cell + 12, nil)
+	self:_register(shell.Card, opts.Title or "Slots")
+
+	addText(scope, shell.Card, {
+		Name = "Header",
+		Text = opts.Title or "Slots",
+		Font = FONT_MEDIUM,
+		TextSize = 13,
+		Position = UDim2.fromOffset(16, 0),
+		Size = UDim2.new(1, -120, 0, 40),
+	})
+	local countLabel = addText(scope, shell.Card, {
+		Name = "Count",
+		Text = "0",
+		Font = FONT_MONO,
+		TextSize = 11,
+		TextColor3 = THEME.TextMuted,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Position = UDim2.new(1, -16, 0, 0),
+		Size = UDim2.fromOffset(80, 40),
+	})
+
+	local grid = scope:New("Frame")({
+		Name = "Grid",
+		Position = UDim2.fromOffset(14, 44),
+		Size = UDim2.new(1, -24, 0, cell),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Parent = shell.Card,
+		[scope.Children] = {
+			scope:New("UIGridLayout")({
+				CellSize = UDim2.fromOffset(cell, cell),
+				CellPadding = UDim2.fromOffset(gap, gap),
+				SortOrder = Enum.SortOrder.LayoutOrder,
+				FillDirection = Enum.FillDirection.Horizontal,
+			}),
+		},
+	})
+
+	local live = {}
+
+	local function clear()
+		for _, entry in ipairs(live) do
+			pcall(function()
+				entry.frame:Destroy()
+			end)
+		end
+		live = {}
+	end
+
+	local function setSlots(slots)
+		clear()
+		slots = slots or {}
+		for index, slot in ipairs(slots) do
+			local frame = Instance.new("TextButton")
+			frame.Name = "Slot" .. index
+			frame.LayoutOrder = index
+			frame.Size = UDim2.fromOffset(cell, cell)
+			frame.BackgroundColor3 = THEME.CardBg
+			frame.BackgroundTransparency = 0.05
+			frame.BorderSizePixel = 0
+			frame.AutoButtonColor = false
+			frame.Text = ""
+			frame.Parent = grid
+
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0, 10)
+			corner.Parent = frame
+
+			local stroke = Instance.new("UIStroke")
+			stroke.Color = slot.Danger or THEME.TrackOff
+			stroke.Thickness = slot.Selected and 2 or 1.5
+			stroke.Transparency = slot.Danger and 0.1 or 0.8
+			stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+			stroke.Parent = frame
+
+			local icon = Instance.new("ImageLabel")
+			icon.Name = "Icon"
+			icon.BackgroundTransparency = 1
+			icon.BorderSizePixel = 0
+			icon.Size = UDim2.fromOffset(cell - 22, cell - 22)
+			icon.Position = UDim2.fromOffset(11, 6)
+			icon.Image = slot.Icon or ""
+			icon.ScaleType = Enum.ScaleType.Fit
+			icon.Parent = frame
+
+			local nameLabel = Instance.new("TextLabel")
+			nameLabel.Name = "Name"
+			nameLabel.BackgroundTransparency = 1
+			nameLabel.Position = UDim2.fromOffset(3, cell - 15)
+			nameLabel.Size = UDim2.new(1, -6, 0, 12)
+			nameLabel.Font = FONT_REGULAR
+			nameLabel.TextSize = 8
+			nameLabel.TextColor3 = slot.Danger and THEME.TextPrimary or THEME.TextMuted
+			nameLabel.TextXAlignment = Enum.TextXAlignment.Center
+			nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+			nameLabel.Text = tostring(slot.Name or "")
+			nameLabel.Parent = frame
+
+			if slot.Count and slot.Count > 1 then
+				local count = Instance.new("TextLabel")
+				count.Name = "Amount"
+				count.AnchorPoint = Vector2.new(1, 0)
+				count.Position = UDim2.new(1, -4, 0, 3)
+				count.Size = UDim2.fromOffset(30, 12)
+				count.BackgroundTransparency = 1
+				count.Font = FONT_MONO
+				count.TextSize = 9
+				count.TextColor3 = THEME.TextPrimary
+				count.TextXAlignment = Enum.TextXAlignment.Right
+				count.Text = "x" .. tostring(slot.Count)
+				count.Parent = frame
+			end
+
+			if slot.Danger then
+				local bar = Instance.new("Frame")
+				bar.Name = "DangerBar"
+				bar.AnchorPoint = Vector2.new(0.5, 1)
+				bar.Position = UDim2.new(0.5, 0, 1, -3)
+				bar.Size = UDim2.new(1, -18, 0, 2)
+				bar.BackgroundColor3 = slot.Danger
+				bar.BackgroundTransparency = 0.2
+				bar.BorderSizePixel = 0
+				bar.Parent = frame
+				local barCorner = Instance.new("UICorner")
+				barCorner.CornerRadius = UDim.new(1, 0)
+				barCorner.Parent = bar
+			end
+
+			frame.Activated:Connect(function()
+				for otherIndex, entry in ipairs(live) do
+					entry.stroke.Thickness = (otherIndex == index) and 2 or 1.5
+				end
+				if opts.OnClick then
+					local ok, err = pcall(opts.OnClick, slot, index)
+					if not ok then
+						warn("[decayclient] slot OnClick failed: " .. tostring(err))
+					end
+				end
+			end)
+
+			table.insert(live, { frame = frame, stroke = stroke })
+		end
+
+		local rows = math.max(1, math.ceil(math.max(#slots, 1) / columns))
+		local gridHeight = rows * cell + (rows - 1) * gap
+		grid.Size = UDim2.new(1, -24, 0, gridHeight)
+		shell.Card.Size = UDim2.new(1, -8, 0, 44 + gridHeight + 12)
+		countLabel.Text = tostring(#slots)
+	end
+
+	setSlots({})
+
+	return {
+		Object = shell.Card,
+		SetSlots = setSlots,
+	}
+end
+
 -- A square 3D model preview (ViewportFrame + WorldModel). SetModel(source)
 -- clones any Tool/Model into the frame and frames it with a camera.
 function Tab:AddModelView(opts)

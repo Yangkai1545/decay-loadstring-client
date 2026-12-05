@@ -104,6 +104,8 @@ local state = {
 	fullbright = false,
 	showDistance = true,
 	showHealth = true,
+	espTextSize = 9,
+	losRays = false,
 	aimbot = false,
 	aimFOV = 260,
 	aimSmooth = 6,
@@ -120,7 +122,6 @@ local state = {
 	survivalHUD = false,
 	trackers = false,
 	baseScan = {},
-	playerItems = false,
 	-- world
 	structureESP = false,
 	resourceESP = false,
@@ -250,7 +251,7 @@ local function buildPlayerEsp(player)
 		local bill = Instance.new("BillboardGui")
 		bill.Name = "decay_esp"
 		bill.AlwaysOnTop = true
-		bill.Size = UDim2.fromOffset(180, 44)
+		bill.Size = UDim2.fromOffset(150, 30)
 		bill.StudsOffset = Vector3.new(0, 2.1, 0)
 		bill.MaxDistance = 2000
 		bill.LightInfluence = 0
@@ -269,8 +270,8 @@ local function buildPlayerEsp(player)
 		label.Parent = bill
 
 		local constraint = Instance.new("UITextSizeConstraint")
-		constraint.MinTextSize = 10
-		constraint.MaxTextSize = 14
+		constraint.MinTextSize = math.max(5, state.espTextSize - 2)
+		constraint.MaxTextSize = state.espTextSize
 		constraint.Parent = label
 
 		local stroke = Instance.new("UIStroke")
@@ -446,7 +447,7 @@ local function buildObjectEsp(category, color)
 				local bill = Instance.new("BillboardGui")
 				bill.Name = "decay_obj_" .. category
 				bill.AlwaysOnTop = true
-				bill.Size = UDim2.fromOffset(160, 16)
+				bill.Size = UDim2.fromOffset(140, 14)
 				bill.StudsOffset = Vector3.new(0, 1.6, 0)
 				bill.MaxDistance = 1500
 				bill.LightInfluence = 0
@@ -457,7 +458,7 @@ local function buildObjectEsp(category, color)
 				label.BackgroundTransparency = 1
 				label.Size = UDim2.fromScale(1, 1)
 				label.Font = Enum.Font.BuilderSansMedium
-				label.TextSize = 12
+				label.TextSize = state.espTextSize
 				label.TextColor3 = color
 				label.Text = labelFor(category, instance)
 				label.Parent = bill
@@ -891,7 +892,7 @@ local function buildHeldModel(player, tool, labelText)
 	local bill = Instance.new("BillboardGui")
 	bill.Name = "decay_held"
 	bill.AlwaysOnTop = true
-	bill.Size = UDim2.fromOffset(120, 136)
+	bill.Size = UDim2.fromOffset(100, 114)
 	bill.StudsOffset = Vector3.new(0, 3.1, 0)
 	bill.MaxDistance = 1200
 	bill.LightInfluence = 0
@@ -900,7 +901,7 @@ local function buildHeldModel(player, tool, labelText)
 
 	local viewport = Instance.new("ViewportFrame")
 	viewport.Name = "Model"
-	viewport.Size = UDim2.fromOffset(120, 108)
+	viewport.Size = UDim2.fromOffset(100, 90)
 	viewport.BackgroundTransparency = 1
 	viewport.Ambient = Color3.fromRGB(200, 200, 200)
 	viewport.LightDirection = Vector3.new(-0.4, -1, -0.3)
@@ -921,10 +922,10 @@ local function buildHeldModel(player, tool, labelText)
 
 	local label = Instance.new("TextLabel")
 	label.BackgroundTransparency = 1
-	label.Position = UDim2.fromOffset(0, 108)
-	label.Size = UDim2.new(1, 0, 0, 22)
+	label.Position = UDim2.fromOffset(0, 90)
+	label.Size = UDim2.new(1, 0, 0, 20)
 	label.Font = Enum.Font.BuilderSansMedium
-	label.TextSize = 11
+	label.TextSize = math.max(7, state.espTextSize - 1)
 	label.TextColor3 = ESP_COLORS.loot
 	label.TextTruncate = Enum.TextTruncate.AtEnd
 	label.Text = tostring(labelText or tool.Name)
@@ -1005,6 +1006,154 @@ local function reconcileHeldModels()
 	for player in pairs(heldModels) do
 		if not keep[player] then
 			clearHeldModel(player)
+		end
+	end
+end
+
+-- line of sight rays ----------------------------------------------------------
+-- A thin neon part from our head to each enemy head, green = clear line,
+-- red = something blocks it, with the blocker name above the line.
+local losRays = {}
+
+local function blockerName(instance)
+	if instance == nil then
+		return "?"
+	end
+	local name = instance.Name
+	if name == "Part" or name == "Union" or name == "UnionOperation" or name == "MeshPart" or name == "Hitbox" then
+		local parent = instance.Parent
+		if parent ~= nil then
+			return parent.Name
+		end
+	end
+	return name
+end
+
+local function clearLosRay(player)
+	local entry = losRays[player]
+	if entry then
+		if entry.bill then
+			pcall(function()
+				entry.bill:Destroy()
+			end)
+		end
+		if entry.part then
+			pcall(function()
+				entry.part:Destroy()
+			end)
+		end
+		losRays[player] = nil
+	end
+end
+
+local function clearAllLosRays()
+	for player in pairs(losRays) do
+		clearLosRay(player)
+	end
+end
+
+local function updateLosRays()
+	if not state.losRays then
+		clearAllLosRays()
+		return
+	end
+
+	local localCharacter = LocalPlayer.Character
+	local localHead = localCharacter and localCharacter:FindFirstChild("Head")
+	if localHead == nil then
+		clearAllLosRays()
+		return
+	end
+	local origin = localHead.Position
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.IgnoreWater = true
+	params.RespectCanCollide = true
+	local filter = { localCharacter }
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player.Character then
+			table.insert(filter, player.Character)
+		end
+	end
+	params.FilterDescendantsInstances = filter
+
+	local seen = {}
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer and not sameTeam(player) then
+			local alive, character = isAlive(player)
+			local head = character and character:FindFirstChild("Head")
+			if alive and head then
+				seen[player] = true
+				local entry = losRays[player]
+				if entry == nil or entry.part == nil or entry.part.Parent == nil then
+					local part = Instance.new("Part")
+					part.Name = "decay_los"
+					part.Anchored = true
+					part.CanCollide = false
+					part.CanQuery = false
+					part.CanTouch = false
+					part.CastShadow = false
+					part.Material = Enum.Material.Neon
+					part.Color = ESP_COLORS.ally
+					part.Transparency = 0.5
+					part.Size = Vector3.new(0.05, 0.05, 1)
+					part.Parent = workspace
+
+					local bill = Instance.new("BillboardGui")
+					bill.Name = "decay_los_label"
+					bill.Size = UDim2.fromOffset(180, 14)
+					bill.AlwaysOnTop = true
+					bill.MaxDistance = 1200
+					bill.LightInfluence = 0
+					bill.Adornee = part
+					bill.ResetOnSpawn = false
+
+					local text = Instance.new("TextLabel")
+					text.BackgroundTransparency = 1
+					text.Size = UDim2.fromScale(1, 1)
+					text.Font = Enum.Font.BuilderSansMedium
+					text.TextSize = state.espTextSize
+					text.TextColor3 = ESP_COLORS.danger
+					text.Text = ""
+					text.Visible = false
+					text.Parent = bill
+					bill.Parent = part
+
+					entry = { part = part, bill = bill, text = text }
+					losRays[player] = entry
+				end
+
+				local target = head.Position
+				local direction = target - origin
+				local distance = direction.Magnitude
+				if distance > 0.5 then
+					entry.part.Size = Vector3.new(0.05, 0.05, distance)
+					entry.part.CFrame = CFrame.lookAt(origin + direction * 0.5, target)
+					entry.text.TextSize = state.espTextSize
+
+					local hit = workspace:Raycast(origin, direction, params)
+					if entry.part.Name == "decay_los" then
+					end
+					if hit ~= nil then
+						entry.part.Color = ESP_COLORS.danger
+						entry.part.Transparency = 0.3
+						entry.text.Text = "BLOCKED: " .. blockerName(hit.Instance)
+						entry.text.Visible = true
+					else
+						entry.part.Color = ESP_COLORS.ally
+						entry.part.Transparency = 0.5
+						entry.text.Text = ""
+						entry.text.Visible = false
+					end
+				end
+			end
+		end
+	end
+
+	for player in pairs(losRays) do
+		if not seen[player] then
+			clearLosRay(player)
 		end
 	end
 end
@@ -1174,7 +1323,7 @@ local function buildWorldEsp(category, names, roots, color, limit, labeler, widt
 		local bill = Instance.new("BillboardGui")
 		bill.Name = "decay_" .. category
 		bill.AlwaysOnTop = true
-		bill.Size = UDim2.fromOffset(width or 170, 16)
+		bill.Size = UDim2.fromOffset(width or 150, 14)
 		bill.StudsOffset = Vector3.new(0, 1.7, 0)
 		bill.MaxDistance = 1200
 		bill.LightInfluence = 0
@@ -1185,7 +1334,7 @@ local function buildWorldEsp(category, names, roots, color, limit, labeler, widt
 		label.BackgroundTransparency = 1
 		label.Size = UDim2.fromScale(1, 1)
 		label.Font = Enum.Font.BuilderSansMedium
-		label.TextSize = 11
+		label.TextSize = state.espTextSize
 		label.TextColor3 = color
 		label.Text = labeler and labeler(entry.Instance) or entry.Instance.Name
 		label.Parent = bill
@@ -1830,6 +1979,22 @@ visuals:AddToggle({
 	end,
 })
 
+visuals:AddSlider({
+	Name = "ESP text size",
+	Min = 7,
+	Max = 14,
+	Step = 1,
+	Default = 9,
+	Callback = function(value)
+		state.espTextSize = value
+		refreshAllPlayers()
+		clearObjectEsp()
+		clearWorldEsp(nil)
+		clearAllHeldModels()
+		updateLosRays()
+	end,
+})
+
 visuals:AddToggle({
 	Name = "Sleeper ESP",
 	Default = false,
@@ -1875,6 +2040,19 @@ visuals:AddToggle({
 	Callback = function(value)
 		state.heldItemESP = value
 		reconcileHeldModels()
+	end,
+})
+
+visuals:AddToggle({
+	Name = "Line of sight rays (enemies)",
+	Default = false,
+	Callback = function(value)
+		state.losRays = value
+		if value then
+			updateLosRays()
+		else
+			clearAllLosRays()
+		end
 	end,
 })
 
@@ -1979,6 +2157,7 @@ combat:AddAccordion({
 -- Intel ----------------------------------------------------------------------
 local intel = window:AddTab({ Name = "Intel", Icon = "Map" })
 local world = window:AddTab({ Name = "World", Icon = "Box" })
+local itemsTab = window:AddTab({ Name = "Items", Icon = "User" })
 local dataTab = window:AddTab({ Name = "Data", Icon = "Activity" })
 local utility = window:AddTab({ Name = "Utility", Icon = "Settings" })
 
@@ -2049,93 +2228,6 @@ intel:AddButton({
 	end,
 })
 
-local itemPreview = intel:AddModelView({ Title = "Player item model", Size = 170 })
-local itemDetail = intel:AddList({ Title = "Item intel", MaxRows = 14 })
-local selectedPlayer = nil
-local itemModelsList = intel:AddList({
-	Title = "Detected items (click a row)",
-	MaxRows = 12,
-	OnClick = function(row)
-		local entry = row and row.Data
-		if entry == nil then
-			return
-		end
-		itemPreview:SetModel(entry.Model)
-		local source = entry.Source and (" (" .. entry.Source .. ")") or ""
-		itemPreview:SetLabel(((selectedPlayer and selectedPlayer.Name) or "?") .. " · " .. entry.Name .. source)
-	end,
-})
-local itemList
-local function selectPlayerItem(row)
-	local player = row and row.Data
-	if player == nil then
-		return
-	end
-	selectedPlayer = player
-	local loadout = playerLoadout(player)
-	local tool = loadout and loadout.EquippedTool or equippedTool(player)
-	if tool == nil and loadout and loadout.Items then
-		for _, entry in ipairs(loadout.Items) do
-			if entry.Model and entry.Source ~= "research" then
-				tool = entry.Model
-				break
-			end
-		end
-		if tool == nil then
-			for _, entry in ipairs(loadout.Items) do
-				if entry.Model then
-					tool = entry.Model
-					break
-				end
-			end
-		end
-	end
-	itemPreview:SetModel(tool)
-	itemPreview:SetLabel(player.Name .. " · " .. ((loadout and loadout.Equipped) or "detected item"))
-	itemDetail.SetRows(loadoutDetailRows(loadout))
-
-	local modelRows = {}
-	if loadout then
-		for _, entry in ipairs(loadout.Items) do
-			table.insert(modelRows, {
-				Left = entry.Name,
-				Right = entry.Source,
-				Data = entry,
-				RightColor = entry.Model and ESP_COLORS.loot or nil,
-			})
-		end
-	end
-	if #modelRows == 0 then
-		table.insert(modelRows, { Left = "no detected weapons / explosives", Right = "-" })
-	end
-	itemModelsList.SetRows(modelRows)
-end
-itemList = intel:AddList({ Title = "Player items (click a row)", MaxRows = 12, OnClick = selectPlayerItem })
-intel:AddToggle({
-	Name = "Player items (equipped / crafting / research)",
-	Callback = function(value)
-		state.playerItems = value
-		if value then
-			itemList.SetRows(playerItemsRows())
-		else
-			itemList.SetRows({})
-			itemDetail.SetRows({})
-			itemModelsList.SetRows({})
-			itemPreview:Clear()
-		end
-	end,
-})
-intel:AddButton({
-	Name = "Refresh player items",
-	Callback = function()
-		itemList.SetRows(playerItemsRows())
-	end,
-})
-intel:AddLabel({
-	Name = "ItemIntelNote",
-	Muted = true,
-	Text = "ตรวจได้: equipped + skins + research + crafting (กระเป๋าไม่ถูก replicate)",
-})
 
 -- World ----------------------------------------------------------------------
 local function deployablesRoot()
@@ -2351,6 +2443,181 @@ world:AddToggle({
 		end
 	end,
 })
+
+-- Items tab ------------------------------------------------------------------
+-- Dedicated page: pick a target player, see every item the client can detect
+-- as inventory-style slots (danger outline: red = explosives, indigo = guns),
+-- click a slot for its 3D model + stats.
+local DANGER_RANK = { explosive = 1, gun = 2, ammo = 3, tool = 4, other = 5 }
+
+local function dangerOf(itemName)
+	local item = GameData and GameData.getItem and GameData.getItem(itemName)
+	if item and type(item.ExplosionDamage) == "number" and item.ExplosionDamage >= 50 then
+		return "explosive", ESP_COLORS.danger
+	end
+	if item and item.Type == "Gun" then
+		return "gun", Color3.fromHex("#818CF8")
+	end
+	if item and item.Type == "Ammo" then
+		return "ammo", Color3.fromHex("#B4B8CC")
+	end
+	return "tool", Color3.fromHex("#7E8299")
+end
+
+itemsTab:AddLabel({
+	Name = "ItemsHeader",
+	Bold = true,
+	Text = "Target inventory (detected from replicated data)",
+})
+
+local itemsTargetLabel = itemsTab:AddLabel({
+	Name = "ItemsTarget",
+	Text = "Target: none",
+})
+
+local itemTarget = nil
+local itemSelectedName = nil
+local itemPreview, itemDetail, itemSlots
+local refreshItemsTab
+
+local function selectItemSlot(slot)
+	local entry = slot and slot.Data
+	if entry == nil or entry.Name == nil or entry.Name == "none" then
+		return
+	end
+	itemSelectedName = entry.Name
+	local model = entry.Model or (GameData and GameData.itemModel and GameData.itemModel(entry.Name))
+	if itemPreview then
+		itemPreview:SetModel(model)
+		itemPreview:SetLabel(((itemTarget and itemTarget.Name) or "?") .. " · " .. entry.Name)
+	end
+	local item = GameData and GameData.getItem and GameData.getItem(entry.Name)
+	local kind, color = dangerOf(entry.Name)
+	local rows = {
+		{ Left = "Name", Right = entry.Name },
+		{ Left = "Source", Right = entry.Source or "-" },
+		{ Left = "Type", Right = (item and item.Type) or "-" },
+		{ Left = "Danger", Right = kind, RightColor = color },
+	}
+	if item and item.Damage then
+		table.insert(rows, { Left = "Damage", Right = tostring(item.Damage) })
+	end
+	if item and item.ExplosionDamage then
+		table.insert(rows, { Left = "Explosion", Right = tostring(item.ExplosionDamage) .. " struct" })
+	end
+	if item and item.MaxAmmo then
+		table.insert(rows, { Left = "Magazine", Right = tostring(item.MaxAmmo) })
+	end
+	if itemDetail then
+		itemDetail.SetRows(rows)
+	end
+end
+
+local itemTargetList = itemsTab:AddList({
+	Title = "Players (click to target)",
+	MaxRows = 8,
+	OnClick = function(row)
+		if row and row.Data then
+			itemTarget = row.Data
+			itemSelectedName = nil
+			refreshItemsTab()
+		end
+	end,
+})
+
+itemSlots = itemsTab:AddSlotGrid({
+	Title = "Detected items (danger outline)",
+	Columns = 5,
+	Cell = 54,
+	OnClick = function(slot)
+		selectItemSlot(slot)
+	end,
+})
+itemPreview = itemsTab:AddModelView({ Title = "Item model", Size = 160 })
+itemDetail = itemsTab:AddList({ Title = "Item info", MaxRows = 10 })
+
+refreshItemsTab = function()
+	local targetRows = playerItemsRows()
+	if itemTargetList then
+		itemTargetList.SetRows(targetRows)
+	end
+
+	if itemTarget == nil or itemTarget.Parent == nil then
+		if itemTarget ~= nil and itemTarget.Parent == nil then
+			itemTarget = nil
+			itemSelectedName = nil
+		end
+		itemsTargetLabel.Set("Target: none")
+		itemSlots.SetSlots({})
+		itemPreview:Clear()
+		itemDetail.SetRows({ { Left = "pick a player above", Right = "-" } })
+		return
+	end
+
+	local loadout = playerLoadout(itemTarget)
+	local detected = loadout and #loadout.Items or 0
+	itemsTargetLabel.Set("Target: " .. itemTarget.Name .. " · " .. detected .. " detected")
+
+	local slots = {}
+	if loadout then
+		for _, entry in ipairs(loadout.Items) do
+			local kind, color = dangerOf(entry.Name)
+			local item = GameData and GameData.getItem and GameData.getItem(entry.Name)
+			local icon = item and item.Image or ""
+			local assetId = type(icon) == "string" and string.match(icon, "id=(%d+)") or nil
+			if assetId then
+				icon = "rbxassetid://" .. assetId
+			end
+			table.insert(slots, {
+				Name = entry.Name,
+				Source = entry.Source,
+				Icon = icon,
+				Danger = color,
+				Kind = kind,
+				Data = entry,
+				Selected = entry.Name == itemSelectedName,
+			})
+		end
+	end
+	table.sort(slots, function(a, b)
+		if a.Kind ~= b.Kind then
+			return DANGER_RANK[a.Kind] < DANGER_RANK[b.Kind]
+		end
+		return a.Name < b.Name
+	end)
+
+	if #slots == 0 then
+		table.insert(slots, {
+			Name = "no detected items",
+			Kind = "other",
+			Danger = Color3.fromHex("#7E8299"),
+			Data = { Name = "none", Source = "-" },
+		})
+		itemSlots.SetSlots(slots)
+		itemDetail.SetRows(loadoutDetailRows(loadout))
+		itemPreview:Clear()
+		return
+	end
+
+	itemSlots.SetSlots(slots)
+	if itemSelectedName == nil then
+		selectItemSlot(slots[1])
+	end
+end
+
+itemsTab:AddButton({
+	Name = "Refresh items",
+	Callback = function()
+		refreshItemsTab()
+	end,
+})
+itemsTab:AddLabel({
+	Name = "ItemsNote",
+	Muted = true,
+	Text = "กระเป๋าจริงไม่ถูก replicate — slots จาก held/skins/research/crafting · แดง=ระเบิด, ม่วง=ปืน",
+})
+
+refreshItemsTab()
 
 -- Data tab --------------------------------------------------------------------
 -- Raid calculator + item / recipe / research / loot database. Everything is
@@ -2970,6 +3237,7 @@ local function Unload()
 		clearWorldEsp(nil)
 	end)
 	pcall(clearAllHeldModels)
+	pcall(clearAllLosRays)
 	if state.perf then
 		pcall(setPerformance, false)
 	end
@@ -3029,6 +3297,7 @@ end))
 track(Players.PlayerRemoving:Connect(function(player)
 	removePlayerEsp(player)
 	clearHeldModel(player)
+	clearLosRay(player)
 	for instance, entry in pairs(objectBills) do
 		if entry.gui and entry.gui.Parent == nil then
 			objectBills[instance] = nil
@@ -3054,6 +3323,7 @@ local overlayAccumulator = 0
 local feedAccumulator = 0
 local espAccumulator = 0
 local heldAccumulator = 0
+local losAccumulator = 0
 local fpsSmooth = 60
 
 track(RunService.Heartbeat:Connect(function(dt)
@@ -3151,6 +3421,13 @@ track(RunService.Heartbeat:Connect(function(dt)
 		reconcileHeldModels()
 	end
 
+	-- line of sight rays ~5 Hz
+	losAccumulator = losAccumulator + dt
+	if losAccumulator >= 0.2 then
+		losAccumulator = 0
+		updateLosRays()
+	end
+
 	-- intel HUDs ~2 Hz
 	hudAccumulator = hudAccumulator + dt
 	if hudAccumulator >= 0.5 then
@@ -3234,8 +3511,8 @@ track(RunService.Heartbeat:Connect(function(dt)
 			buildWorldEsp("vehicle", { "Boat" }, { workspace }, ESP_COLORS.ally, 10, nil)
 		end
 
-		if state.playerItems then
-			itemList.SetRows(playerItemsRows())
+		if itemTarget ~= nil then
+			refreshItemsTab()
 		end
 	end
 

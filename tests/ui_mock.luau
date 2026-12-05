@@ -744,10 +744,14 @@ camera.Name = "Camera"
 camera.CFrame = CFrame.new(Vector3.new(0, 10, 30))
 camera.ViewportSize = Vector2.new(1280, 720)
 camera.Parent = Workspace
+Workspace.CurrentCamera = camera
 function Workspace:GetServerTimeNow()
 	return 1000
 end
 function Workspace:Raycast()
+	if Workspace.mockHit then
+		return { Instance = Workspace.mockHit, Position = Vector3.new(0, 0, 0) }
+	end
 	return nil
 end
 

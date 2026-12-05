@@ -25,6 +25,8 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 - Sleeper ESP / Body Bag ESP / Loot ESP (crate, barrel, supply drop)
 - **Held item model**: โมเดล 3D ของไอเทมที่ผู้เล่นถืออยู่ (Replication.Tools / SkinTemplates) ลอยเหนือหัว — AWP / MP5 / C4 / Dynamite ฯลฯ
 - **Fullbright (persistent)**: ลบ Atmosphere, ปิด `TimeChanger`, บังคับ Brightness/Ambient/Fog/ClockTime ทุก 0.5 วิ + ตาม property change — กันเกมปรับแสงอัตโนมัติทับ
+- **Line of sight rays (enemies)**: เส้น neon จากหัวเราถึงหัวศัตรู — เขียว = เห็นโล่ง, แดง + ชื่อ blocker = มีอะไรบัง (raycast จริง, อัปเดต 5 Hz)
+- **ESP text size** slider (7–14px, default 9) — ลดความรกของ billboard ทั้ง player/world/object/held model
 
 **Combat**
 - Aimbot (FOV, smoothing, team check, visible check ผ่าน raycast)
@@ -39,9 +41,13 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 - Players HUD (ชื่อ, T#/solo, ระยะ, DOWN, จำนวน blueprint)
 - Survival HUD (Health, Hunger, Water, Bleeding, PlayTime, Strikes)
 - Trackers (Supply Drop, Heli Crash, **Patrol Heli สด + heading**, Locked Crate + timer/ตำแหน่ง)
-- **Player items**: การ์ด 3D preview + ตาราง **Detected items** (ไอเทมที่ตรวจได้ของผู้เล่นนั้น: ถืออยู่ / สกินที่มี / กำลังคราฟ / วิจัยแล้ว) — คลิกไอเทมเพื่อดูโมเดล 3D
-- **Held item model (world)**: ถ้าไม่ถืออะไร จะ fallback ไปโมเดลไอเทมที่ตรวจได้ (สกิน/กำลังคราฟ) พร้อม label บอก source
 - Nearest Base scan 2.0: owner/auth, **Health / TC range / upkeep left / upkeep rate / structures แยกวัสดุ / auto turret (TurretState) / traps / doors locked / decaying**
+
+**Items (แท็บใหม่)**
+- เลือก target ผู้เล่นจากรายการ (คลิกแถว) → เห็นไอเทมที่ตรวจได้เป็น **slot grid** แบบ inventory
+- ไอคอนจาก `ItemData.Image`, ชื่อใต้ช่อง, **สีขอบตามอันตราย**: แดง = ระเบิด (C4/Dynamite/Rocket), ม่วง = ปืน, เทา = ammo/tool
+- คลิก slot → โมเดล 3D + สถิติ (type/damage/explosion/magazine/source)
+- รวมทุกแหล่งที่ replicate: held, skin, crafting queue, research, Using/DamagedBy
 
 **World**
 - Structure ESP 2.0 (ชื่อ + วัสดุ + HP/max + owner + decay timer + DMG, **อ่าน `Health`/`Upgrade`/`OwnerId`/`DestroyTimer`/`RecentlyDamagedUntil`**) + ตารางจัดกลุ่มตามชนิด/วัสดุ
@@ -137,7 +143,7 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tests\run_gamedata_test.ps1   # 98 checks
-powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 87 checks (mock datamodel)
+powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 101 checks (mock datamodel)
 powershell -ExecutionPolicy Bypass -File tests\run_feed_test.ps1       # 44 checks
 ```
 

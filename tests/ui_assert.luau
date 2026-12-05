@@ -214,51 +214,59 @@ end)
 check(heldBillboard ~= nil, "held item model billboard built for Enemy")
 check(heldBillboard:FindFirstChild("Model") ~= nil, "held model has a ViewportFrame")
 
-fireButton("Player items (equipped / crafting / research)")
-local itemsHeader = findByText("Player items (click a row)")
-check(itemsHeader ~= nil, "player items list exists")
-local itemsCard = itemsHeader.Parent
-check(rowCount(itemsCard) > 0, "player items rows rendered")
-
-local enemyHit = nil
 local enemyLoadout = GameData.playerLoadout(Enemy)
 check(enemyLoadout ~= nil and enemyLoadout.Equipped == "C4", "loadout reads Enemy C4")
 check(enemyLoadout.EquippedTool ~= nil, "loadout returns the equipped tool model")
-for _, instance in ipairs(itemsCard:GetDescendants()) do
-	if instance.Name == "Hit" and instance.ClassName == "TextButton" then
-		enemyHit = instance
-		break
-	end
-end
-check(enemyHit ~= nil, "player items row is clickable")
-enemyHit.Activated:Fire()
+check(#GameData.detectItems(Enemy) >= 2, "detectItems finds held/skin/crafting items")
 
-local modelLabel = findByName("ModelLabel")
-check(modelLabel ~= nil and type(modelLabel.Text) == "string" and string.find(modelLabel.Text, "C4", 1, true) ~= nil, "model preview switches to Enemy C4")
+local targetHeader = findByText("Players (click to target)")
+check(targetHeader ~= nil, "items tab target list exists")
+local targetCard = targetHeader.Parent
+check(rowCount(targetCard) > 0, "target rows rendered")
 
-local detailRowsHeader = findByText("Item intel")
-check(detailRowsHeader ~= nil, "item intel list exists")
-check(rowCount(detailRowsHeader.Parent) > 0, "item intel rows rendered")
-
-local detectedHeader = findByText("Detected items (click a row)")
-check(detectedHeader ~= nil, "detected items list exists")
-local detectedCard = detectedHeader.Parent
-check(rowCount(detectedCard) >= 2, "detected items include skin/crafting/held items")
-
-local dynamiteHit = nil
-for _, instance in ipairs(detectedCard:GetDescendants()) do
+local enemyHit = nil
+for _, instance in ipairs(targetCard:GetDescendants()) do
 	if instance.Name == "Hit" then
-		local row = instance.Parent
-		for _, child in ipairs(row:GetChildren()) do
-			if child.ClassName == "TextLabel" and child.Text == "Dynamite" then
-				dynamiteHit = instance
+		for _, child in ipairs(instance.Parent:GetChildren()) do
+			if child.ClassName == "TextLabel" and child.Text == "Enemy" then
+				enemyHit = instance
 			end
 		end
 	end
 end
-check(dynamiteHit ~= nil, "detected Dynamite row exists")
-dynamiteHit.Activated:Fire()
-check(string.find(modelLabel.Text, "Dynamite", 1, true) ~= nil, "clicking detected item shows its model")
+check(enemyHit ~= nil, "Enemy target row is clickable")
+enemyHit.Activated:Fire()
+
+local targetLabel = findByName("ItemsTarget")
+check(targetLabel ~= nil and string.find(targetLabel.Text, "Enemy", 1, true) ~= nil, "items tab target switches to Enemy")
+
+local slotHeader = findByText("Detected items (danger outline)")
+check(slotHeader ~= nil, "slot grid exists")
+local slotCard = slotHeader.Parent
+local slots = {}
+for _, instance in ipairs(slotCard:GetDescendants()) do
+	if instance.ClassName == "TextButton" and string.match(instance.Name, "^Slot%d+$") then
+		table.insert(slots, instance)
+	end
+end
+check(#slots >= 2, "slot grid contains held/skin/crafting items")
+check(slots[1]:FindFirstChild("DangerBar") ~= nil, "slots carry a danger highlight")
+
+local dynamiteSlot = nil
+for _, slot in ipairs(slots) do
+	for _, child in ipairs(slot:GetChildren()) do
+		if child.ClassName == "TextLabel" and child.Text == "Dynamite" then
+			dynamiteSlot = slot
+		end
+	end
+end
+check(dynamiteSlot ~= nil, "Dynamite slot exists")
+dynamiteSlot.Activated:Fire()
+local modelLabel = findByName("ModelLabel")
+check(modelLabel ~= nil and string.find(modelLabel.Text, "Dynamite", 1, true) ~= nil, "slot click shows the item model")
+
+local infoHeader = findByText("Item info")
+check(infoHeader ~= nil and rowCount(infoHeader.Parent) > 0, "item info rows rendered")
 
 -- respawn + join recovery ---------------------------------------------------------
 fireButton("Player ESP")
@@ -309,8 +317,55 @@ fireButton("Fullbright (persistent, removes atmosphere)")
 check(atmosphere.Parent == Lighting, "fullbright restores the original Atmosphere")
 check(Lighting.Brightness == 1, "fullbright restores Brightness")
 
--- toast + unload -----------------------------------------------------------------
-client.Window:Notify({ Title = "test", Text = "toast" })
+-- ESP text size + line of sight rays ----------------------------------------------
+local espBillboard = findIn(Workspace, function(instance)
+	return instance.Name == "decay_esp"
+end)
+check(espBillboard ~= nil, "player ESP billboard exists for text size test")
+local textConstraint = nil
+for _, instance in ipairs(espBillboard:GetDescendants()) do
+	if instance.ClassName == "UITextSizeConstraint" then
+		textConstraint = instance
+	end
+end
+check(textConstraint ~= nil and textConstraint.MaxTextSize == 9, "default ESP text size is 9")
+
+fireButton("Line of sight rays (enemies)")
+RunService.Heartbeat:Fire(0.3)
+local losPart = findIn(Workspace, function(instance)
+	return instance.Name == "decay_los"
+end)
+check(losPart ~= nil, "line of sight ray is drawn for the enemy")
+local losBillboard = findIn(losPart, function(instance)
+	return instance.Name == "decay_los_label"
+end)
+check(losBillboard ~= nil, "line of sight label exists")
+local losText = findIn(losBillboard, function(instance)
+	return instance.ClassName == "TextLabel"
+end)
+check(losText ~= nil, "line of sight text exists")
+
+local blocker = Instance.new("Part")
+blocker.Name = "Wall1"
+Workspace.mockHit = blocker
+local mockHitResult = Workspace:Raycast()
+check(mockHitResult ~= nil, "mock raycast returns the blocker")
+RunService.Heartbeat:Fire(0.3)
+check(string.find(losText.Text, "BLOCKED", 1, true) ~= nil, "line of sight says BLOCKED")
+check(string.find(losText.Text, "Wall1", 1, true) ~= nil, "line of sight names the blocker")
+check(losText.Visible == true, "blocked label is visible")
+
+Workspace.mockHit = nil
+RunService.Heartbeat:Fire(0.3)
+check(losText.Visible == false, "clear line hides the blocker label")
+
+fireButton("Line of sight rays (enemies)")
+RunService.Heartbeat:Fire(0.3)
+check(findIn(Workspace, function(instance)
+	return instance.Name == "decay_los"
+end) == nil, "turning rays off removes the lines")
+
+-- toast + unload -----------------------------------------------------------------client.Window:Notify({ Title = "test", Text = "toast" })
 RunService.Heartbeat:Fire(0.6)
 
 client.Unload()
