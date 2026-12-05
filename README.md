@@ -15,7 +15,6 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 | `ui_lib.lua` | UI library บน Fusion 0.3 (scoped): window B2 pill tabs, C3 cards, S1 slider, T1 toggle, O1 accordion, F2, animations — คืน `Library` |
 | `main.lua` | client script: Visuals + Combat, guard `getgenv()`, `Unload()` |
 | `bootstrap.lua` | entry point เดียว: ดึง Fusion bundle แล้วโหลด `ui_lib.lua` + `main.lua` |
-| `remotespy.lua` | **RemoteSpy** ไฟล์เดียวจบ (ไม่พึ่ง Fusion/HTTP): OUT/IN log, dedupe, block, replay, copy, filter, Remotes tab — ออกแบบให้รันบน Solara |
 
 ## ฟีเจอร์
 
@@ -40,7 +39,6 @@ https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/boots
 https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/ui_lib.lua
 https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/main.lua
 https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/fusion-0.3-bundle.lua
-https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/remotespy.lua
 ```
 
 ## วิธีใช้ใน executor
