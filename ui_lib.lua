@@ -913,7 +913,7 @@ function Tab:_card(height, accentColor)
 			return 1 - use(fade)
 		end),
 		BorderSizePixel = 0,
-		ClipsDescendants = false,
+		ClipsDescendants = true,
 		Parent = self.Content,
 		[scope.Children] = {
 			scope:New("UICorner")({ CornerRadius = UDim.new(0, 12) }),
@@ -1220,7 +1220,7 @@ function Tab:AddAccordion(opts)
 		Font = FONT_MEDIUM,
 		TextSize = 14,
 		Position = UDim2.fromOffset(16, 0),
-		Size = UDim2.new(1, -150, 1, 0),
+		Size = UDim2.new(1, -150, 0, 52),
 	})
 
 	local valueText = addText(scope, shell.Card, {
@@ -1340,12 +1340,34 @@ function Tab:AddAccordion(opts)
 		table.insert(rows, { Row = row, goal = dotGoal })
 	end
 
+	local function scrollCardIntoView()
+		local content = self.Content
+		local card = shell.Card
+		task.delay(0.05, function()
+			if card.Parent == nil then
+				return
+			end
+			local top = card.AbsolutePosition.Y - content.AbsolutePosition.Y + content.CanvasPosition.Y
+			local bottom = top + card.AbsoluteSize.Y
+			local viewTop = content.CanvasPosition.Y
+			local viewBottom = viewTop + content.AbsoluteSize.Y
+			if bottom > viewBottom then
+				content.CanvasPosition = Vector2.new(0, math.max(0, bottom - content.AbsoluteSize.Y + 10))
+			elseif top < viewTop then
+				content.CanvasPosition = Vector2.new(0, math.max(0, top - 10))
+			end
+		end)
+	end
+
 	local function toggleOpen()
 		open = not open
 		heightGoal:set(open and (#options * rowHeight + 8) or 0)
 		chevronGoal:set(open and 1 or 0)
 		local target = 52 + (open and (#options * rowHeight + 8) or 0)
 		shell.Card.Size = UDim2.new(1, -8, 0, target)
+		if open then
+			scrollCardIntoView()
+		end
 	end
 
 	track(scope, shell.Card.InputBegan:Connect(function(input)

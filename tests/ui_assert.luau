@@ -173,6 +173,18 @@ search.Text = ""
 search:GetPropertyChangedSignal("Text"):Fire()
 check(playerEspCard.Visible == true, "clearing search restores cards")
 
+-- accordion expand layout ------------------------------------------------------
+local targetLabel = findByText("Target priority")
+check(targetLabel ~= nil, "accordion header label exists")
+check(targetLabel.Size.Y.Offset == 52, "accordion header keeps its 52px row")
+local accordionCard = targetLabel.Parent
+check(accordionCard.Size.Y.Offset == 52, "accordion starts collapsed")
+accordionCard.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1 })
+check(accordionCard.Size.Y.Offset > 52, "accordion card expands")
+check(targetLabel.Size.Y.Offset == 52, "header stays 52px after expand")
+accordionCard.InputBegan:Fire({ UserInputType = Enum.UserInputType.MouseButton1 })
+check(accordionCard.Size.Y.Offset == 52, "accordion card closes")
+
 -- toast + unload -----------------------------------------------------------------
 client.Window:Notify({ Title = "test", Text = "toast" })
 RunService.Heartbeat:Fire(0.6)
