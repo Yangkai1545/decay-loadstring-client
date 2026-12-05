@@ -365,6 +365,89 @@ check(findIn(Workspace, function(instance)
 	return instance.Name == "decay_los"
 end) == nil, "turning rays off removes the lines")
 
+-- resources / loot / raid tabs -----------------------------------------------------
+local resHeader = findLabelStarting("Resources nearby")
+check(resHeader ~= nil, "resources tab list exists")
+check(rowCount(resHeader.Parent) >= 2, "resources summary rows rendered")
+
+local lootPickHeader = findLabelStarting("Pick an item to find")
+check(lootPickHeader ~= nil, "loot item picker exists")
+local lootPickCard = lootPickHeader.Parent
+local roadSignsSlot = nil
+for _, instance in ipairs(lootPickCard:GetDescendants()) do
+	if instance.ClassName == "TextButton" and string.match(instance.Name, "^Slot%d+$") then
+		for _, child in ipairs(instance:GetChildren()) do
+			if child.ClassName == "TextLabel" and child.Text == "Road Signs" then
+				roadSignsSlot = instance
+			end
+		end
+	end
+end
+check(roadSignsSlot ~= nil, "loot filter has the Road Signs slot")
+roadSignsSlot.Activated:Fire()
+local lootFilterLabel = findByName("LootFilter")
+check(lootFilterLabel ~= nil and string.find(lootFilterLabel.Text, "Road Signs", 1, true) ~= nil, "loot filter tracks Road Signs")
+
+local containersHeader = findLabelStarting("Containers nearby")
+check(containersHeader ~= nil, "loot containers list exists")
+check(rowCount(containersHeader.Parent) > 0, "filtered loot containers rendered")
+local containerHit = nil
+for _, instance in ipairs(containersHeader.Parent:GetDescendants()) do
+	if instance.Name == "Hit" then
+		containerHit = instance
+		break
+	end
+end
+check(containerHit ~= nil, "container row clickable")
+containerHit.Activated:Fire()
+local lootTableHeader = findByText("Loot table (click a container)")
+check(lootTableHeader ~= nil and rowCount(lootTableHeader.Parent) > 0, "loot table shown")
+check(findByText("★ Road Signs ×2") ~= nil or findLabelStarting("★ Road Signs") ~= nil, "loot table marks the tracked item")
+
+local basesHeader = findLabelStarting("Base claims")
+check(basesHeader ~= nil, "raid base list exists")
+check(rowCount(basesHeader.Parent) > 0, "raid base rows rendered")
+local baseHit = nil
+for _, instance in ipairs(basesHeader.Parent:GetDescendants()) do
+	if instance.Name == "Hit" then
+		baseHit = instance
+		break
+	end
+end
+check(baseHit ~= nil, "base row clickable")
+baseHit.Activated:Fire()
+check(findByText("Metal structures") ~= nil, "base claim shows Metal structures")
+check(findByText("Upkeep left") ~= nil, "base claim shows upkeep")
+
+local boxesHeader = findLabelStarting("Storage boxes in TC")
+check(boxesHeader ~= nil and rowCount(boxesHeader.Parent) > 0, "raid storage boxes listed")
+local boxHit = nil
+for _, instance in ipairs(boxesHeader.Parent:GetDescendants()) do
+	if instance.Name == "Hit" then
+		for _, child in ipairs(instance.Parent:GetChildren()) do
+			if child.ClassName == "TextLabel" and child.Text == "Wooden Crate" then
+				boxHit = instance
+			end
+		end
+	end
+end
+check(boxHit ~= nil, "Wooden Crate row clickable")
+boxHit.Activated:Fire()
+check(findByText("Rifle Bullet") ~= nil, "box contents show a known item")
+check(findByText("x50") ~= nil, "box contents show item amount")
+
+-- steady aim + esp distance -------------------------------------------------------
+fireButton("Steady aim (no sway / recoil)")
+RunService.Heartbeat:Fire(0.2)
+check(viewModel:GetAttribute("ScopeSwayAmount") == 0, "steady aim zeroes scope sway")
+check(viewModel:GetAttribute("RecoilMultiplier") == 0, "steady aim zeroes recoil multiplier")
+fireButton("Steady aim (no sway / recoil)")
+
+local distanceBillboard = findIn(Workspace, function(instance)
+	return instance.Name == "decay_esp"
+end)
+check(distanceBillboard ~= nil and distanceBillboard.MaxDistance == 600, "player ESP uses the default 600 distance")
+
 -- toast + unload -----------------------------------------------------------------client.Window:Notify({ Title = "test", Text = "toast" })
 RunService.Heartbeat:Fire(0.6)
 

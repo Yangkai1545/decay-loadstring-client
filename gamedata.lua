@@ -504,6 +504,112 @@ function GameData.lootTable(name)
 	return { Name = name, Rows = rows, Rolls = table_.LootRolls }
 end
 
+-- container instance name -> LootSettings.LootTables key (only the ones the tree
+-- proves; unknown containers stay nil instead of guessing)
+GameData.CONTAINER_TYPES = {
+	["Wooden Crate"] = "Crate",
+	["Military Crate"] = "MilitaryCrate",
+	["Food Crate"] = "FoodCrate",
+	Barrel = "Barrel",
+	["Fuel Barrel"] = "FuelBarrel",
+}
+
+function GameData.lootContainerType(instanceName)
+	return GameData.CONTAINER_TYPES[instanceName]
+end
+
+function GameData.lootContains(typeName, itemName)
+	local table_ = GameData.lootTable(typeName)
+	if table_ == nil or itemName == nil then
+		return false
+	end
+	for _, row in ipairs(table_.Rows) do
+		if row.Item == itemName then
+			return true
+		end
+	end
+	return false
+end
+
+function GameData.lootItemNames()
+	local loot = GameData.lootSettings()
+	local seen, names = {}, {}
+	if loot and type(loot.LootTables) == "table" then
+		for _, table_ in pairs(loot.LootTables) do
+			for _, row in ipairs(type(table_.LootTable) == "table" and table_.LootTable or {}) do
+				local item = type(row) == "table" and row.Item or nil
+				if type(item) == "string" and not seen[item] then
+					seen[item] = true
+					table.insert(names, item)
+				end
+			end
+		end
+	end
+	table.sort(names)
+	return names
+end
+
+-- Dropped items are direct Workspace Models with ItemName/Amount StringValues
+-- (tree/Workspace.md: "Semi-Automatic Pistol [Model]", "Torch [Model]", ...).
+function GameData.droppedItems(origin)
+	local workspace_ = service("Workspace")
+	local out = {}
+	if workspace_ == nil then
+		return out
+	end
+	local function addModel(model)
+		local itemName = model:FindFirstChild("ItemName")
+		if itemName == nil or not itemName:IsA("ValueBase") or type(itemName.Value) ~= "string" then
+			return
+		end
+		if itemName.Value == "" or itemName.Value == "Backpack" then
+			return
+		end
+		local amount = model:FindFirstChild("Amount")
+		local position = nil
+		local ok, pivot = pcall(function()
+			return model:GetPivot()
+		end)
+		if ok and pivot then
+			position = pivot.Position
+		else
+			local part = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+			position = part and part.Position or nil
+		end
+		local distance = nil
+		if origin and position then
+			distance = (position - origin).Magnitude
+		end
+		table.insert(out, {
+			Name = itemName.Value,
+			Amount = amount and type(amount.Value) == "number" and math.floor(amount.Value) or nil,
+			Model = model,
+			Position = position,
+			Distance = distance,
+		})
+	end
+	for _, child in ipairs(workspace_:GetChildren()) do
+		if child:IsA("Model") then
+			addModel(child)
+		end
+	end
+	local backpacks = workspace_:FindFirstChild("DroppedBackpacks")
+	if backpacks then
+		for _, child in ipairs(backpacks:GetChildren()) do
+			if child:IsA("Model") then
+				addModel(child)
+			end
+		end
+	end
+	table.sort(out, function(a, b)
+		if a.Distance and b.Distance and a.Distance ~= b.Distance then
+			return a.Distance < b.Distance
+		end
+		return a.Name < b.Name
+	end)
+	return out
+end
+
 function GameData.monuments(origin)
 	local loot = GameData.lootSettings()
 	local defs = loot and type(loot.Monuments) == "table" and loot.Monuments or {}
@@ -823,6 +929,45 @@ function GameData.detectItems(player)
 		end
 	end
 
+	return out
+end
+
+-- Storage contents are only replicated after the local client opens a storage
+-- (PlayerGui.StorageViews); before that we only know the slot count attribute.
+function GameData.storageContents(instance)
+	local out = { Known = false, Slots = 0, Items = {} }
+	if instance == nil then
+		return out
+	end
+	local slots = instance:GetAttribute("StorageSlots")
+	if type(slots) == "number" then
+		out.Slots = math.floor(slots)
+	end
+	local players = service("Players")
+	local localPlayer = players and players.LocalPlayer
+	local gui = localPlayer and localPlayer:FindFirstChild("PlayerGui")
+	local views = gui and gui:FindFirstChild("StorageViews")
+	local key = instance:GetAttribute("StorageKey")
+	if views and key ~= nil then
+		local view = views:FindFirstChild(tostring(key))
+		local storage = view and view:FindFirstChild("Storage")
+		if storage then
+			out.Known = true
+			for _, slot in ipairs(storage:GetChildren()) do
+				local itemName = slot:FindFirstChild("ItemName")
+				local amount = slot:FindFirstChild("Amount")
+				if itemName and itemName:IsA("ValueBase") and type(itemName.Value) == "string" and itemName.Value ~= "" then
+					table.insert(out.Items, {
+						Name = itemName.Value,
+						Amount = amount and type(amount.Value) == "number" and math.floor(amount.Value) or 1,
+					})
+				end
+			end
+			table.sort(out.Items, function(a, b)
+				return a.Name < b.Name
+			end)
+		end
+	end
 	return out
 end
 

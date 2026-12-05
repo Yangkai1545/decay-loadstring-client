@@ -26,13 +26,14 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 - **Held item model**: โมเดล 3D ของไอเทมที่ผู้เล่นถืออยู่ (Replication.Tools / SkinTemplates) ลอยเหนือหัว — AWP / MP5 / C4 / Dynamite ฯลฯ
 - **Fullbright (persistent)**: ลบ Atmosphere, ปิด `TimeChanger`, บังคับ Brightness/Ambient/Fog/ClockTime ทุก 0.5 วิ + ตาม property change — กันเกมปรับแสงอัตโนมัติทับ
 - **Line of sight rays (enemies)**: เส้น neon จากหัวเราถึงหัวศัตรู — เขียว = เห็นโล่ง, แดง + ชื่อ blocker = มีอะไรบัง (raycast จริง, อัปเดต 5 Hz)
-- **ESP text size** slider (7–14px, default 9) — ลดความรกของ billboard ทั้ง player/world/object/held model
+- **ESP text size** slider (7–14px, default 9) และ **ESP distance** slider (100–3000m, default 600) — มีผลกับ player/world/object/held model/LOS
 
 **Combat**
 - Aimbot (FOV, smoothing, team check, visible check ผ่าน raycast)
 - Aim part (Head / UpperTorso / LowerTorso / HumanoidRootPart)
 - FOV circle
 - **Skip wounded** (ไม่ล็อกเป้าคนที่ downed)
+- **Steady aim**: ศูนย์ sway/breath/viewmodel + scope sway + recoil multiplier + camera shake (นิ่งสนิทตอนถือ/เล็ง)
 - **Target priority**: Crosshair / Lowest HP / Closest
 - แก้ team check: `CustomTeam.Value == 0` = ไม่มีทีม (เดิมนับเป็นทีมเดียวกัน ทำให้ไม่ยิงคน solo)
 
@@ -48,6 +49,21 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 - ไอคอนจาก `ItemData.Image`, ชื่อใต้ช่อง, **สีขอบตามอันตราย**: แดง = ระเบิด (C4/Dynamite/Rocket), ม่วง = ปืน, เทา = ammo/tool
 - คลิก slot → โมเดล 3D + สถิติ (type/damage/explosion/magazine/source)
 - รวมทุกแหล่งที่ replicate: held, skin, crafting queue, research, Using/DamagedBy
+
+**Resources (แท็บใหม่)**
+- รายชื่อ resource ทุกชนิด (Metal Ore / Stone / Sulfur Ore / Tree / Wood / Cloth / Mushrooms) พร้อมจำนวน, ระยะใกล้สุด, amount รวม
+- Resource filter (All / รายชนิด) + Resource ESP + ตาราง node ใกล้สุด (stage/HP/amount)
+
+**Loot (แท็บใหม่)**
+- Loot ESP แยกจาก resource: กล่อง/ถัง/supply drop + ของที่ตกอยู่บนพื้น (อ่าน `ItemName/Amount` จากโมเดลใน Workspace)
+- **Pick an item to find**: slot grid ของไอเทมทุกอย่างที่อยู่ใน loot table — คลิกเพื่อ track
+- Containers nearby: แสดงเฉพาะชนิดที่ loot table มีไอเทมที่ track; คลิกเพื่อดู **loot table** (item/โอกาส/จำนวน) พร้อมไฮไลต์ไอเทมที่ track
+
+**Raid (แท็บใหม่)**
+- เลือก **Base Claim** ที่จะ raid จากรายการ (ระยะ + วัสดุโดยย่อ)
+- Base claim contents: Health, จำนวนโครงสร้างแยกวัสดุ (Wood/Stone/Metal/HQM), upkeep left/day, security, TC range, turrets/traps/doors, **raid cost รวม (C4/Rockets/Dynamite)** และสถานะ decaying
+- Storage boxes ใน TC: Wooden Crate / Furnace / Large Furnace / Campfire / Sleeping Bag / Base Claim ฯลฯ
+- คลิกกล่อง → **Box contents**: ถ้าเคยเปิดกล่องนั้นแล้วจะอ่านของจริงจาก `PlayerGui.StorageViews` ได้ (ชื่อ + จำนวน); ถ้ายังไม่เคยเปิดจะบอกจำนวน slot และ "contents not replicated"
 
 **World**
 - Structure ESP 2.0 (ชื่อ + วัสดุ + HP/max + owner + decay timer + DMG, **อ่าน `Health`/`Upgrade`/`OwnerId`/`DestroyTimer`/`RecentlyDamagedUntil`**) + ตารางจัดกลุ่มตามชนิด/วัสดุ
@@ -110,6 +126,8 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 - ไอคอนเป็น **Lucide** asset ID (ตรวจทุกตัวผ่าน `thumbnails.roblox.com` แล้ว state = Completed และภาพเป็นสีขาวล้วน จึงย้อมสีด้วย `ImageColor3` ได้): header, ปุ่ม minimize/expand/close, chevron ของ accordion, ปุ่ม slider, tab, ปุ่ม action
 - UI ใช้ **Linear / Raycast Precision** ตาม skill `roblox-fusion-linear-ui` (THEME / MOTION / B1 sidebar / C1 cards / T1 / S1 / O1 / A4+F2 / quick search / keybind pill / toast)
 - Player ESP / Highlight / held-item model ใช้ **reconcile timer** (1.5s / 2s) ทำให้ผู้เล่นที่เพิ่งเข้า, เกิดใหม่, หรือ stream เข้ามาทีหลังได้ ESP ครบโดยไม่ต้องกด toggle ใหม่
+- Steady aim: ศูนย์ `GunSystem.ViewmodelMotion.CONFIG` (bob/breath/look/aim roll), `ItemData.Scope.Sway*`, attributes `ScopeSwayAmount/RecoilMultiplier` และ `Humanoid.CameraOffset` — คืนค่าเดิมเมื่อปิด
+- Loot/Resources ใช้ root แบบประกอบเฉพาะที่มีจริง (กัน bug `ipairs` หยุดที่ `nil` เมื่อบางโฟลเดอร์ไม่มีในรอบนั้น)
 - Fullbright: เกมมี `Players/0268_TimeChanger.luau` ที่ tween `Brightness/Ambient/FogColor` และ `Atmosphere.Density` ทุกครั้งที่เวลา/อากาศเปลี่ยน → ตัว client จึง disable `TimeChanger`, ถอด `Atmosphere`, และ enforce ค่าแสงซ้ำ (property change + 0.5s loop) แล้วคืนค่าทั้งหมดเมื่อปิด
 - Fusion 0.3 ถอด `StateObject:get()` ออกแล้ว — โค้ดอ่านค่าผ่าน `Fusion.peek`
 - bundle แปลง `require(script.*)` / `require(Package.*)` เป็น `__require("Path")` ทั้งหมด จึงรันได้ใน `loadstring` ที่ `script` เป็น `nil`
@@ -143,7 +161,7 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tests\run_gamedata_test.ps1   # 98 checks
-powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 101 checks (mock datamodel)
+powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 127 checks (mock datamodel)
 powershell -ExecutionPolicy Bypass -File tests\run_feed_test.ps1       # 44 checks
 ```
 

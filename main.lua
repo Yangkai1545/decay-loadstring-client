@@ -99,12 +99,12 @@ local state = {
 	highlight = false,
 	sleeperESP = false,
 	bodyESP = false,
-	lootESP = false,
 	heldItemESP = false,
 	fullbright = false,
 	showDistance = true,
 	showHealth = true,
 	espTextSize = 9,
+	espDistance = 600,
 	losRays = false,
 	aimbot = false,
 	aimFOV = 260,
@@ -125,8 +125,11 @@ local state = {
 	-- world
 	structureESP = false,
 	resourceESP = false,
+	resourceFilter = "All",
 	npcESP = false,
 	vehicleESP = false,
+	lootESP = false,
+	lootFilter = nil,
 	-- utility
 	perf = false,
 	overlay = false,
@@ -253,7 +256,7 @@ local function buildPlayerEsp(player)
 		bill.AlwaysOnTop = true
 		bill.Size = UDim2.fromOffset(150, 30)
 		bill.StudsOffset = Vector3.new(0, 2.1, 0)
-		bill.MaxDistance = 2000
+		bill.MaxDistance = state.espDistance
 		bill.LightInfluence = 0
 		bill.Adornee = head
 		bill.ResetOnSpawn = false
@@ -395,15 +398,19 @@ local function collectTargets(category)
 	end
 
 	local found = {}
-	local roots = {
-		workspace:FindFirstChild("SleepingPlayers"),
-		workspace:FindFirstChild("BodyBag"),
-		workspace:FindFirstChild("Airdrops"),
-		workspace:FindFirstChild("Supply Drop"),
-		workspace:FindFirstChild("PlayerBuiltStructures"),
-		workspace:FindFirstChild("GeneratedMonuments"),
-		workspace:FindFirstChild("Junkpiles"),
-	}
+	local roots = {}
+	local function addRoot(instance)
+		if instance ~= nil then
+			table.insert(roots, instance)
+		end
+	end
+	addRoot(workspace:FindFirstChild("SleepingPlayers"))
+	addRoot(workspace:FindFirstChild("BodyBag"))
+	addRoot(workspace:FindFirstChild("Airdrops"))
+	addRoot(workspace:FindFirstChild("Supply Drop"))
+	addRoot(workspace:FindFirstChild("PlayerBuiltStructures"))
+	addRoot(workspace:FindFirstChild("GeneratedMonuments"))
+	addRoot(workspace:FindFirstChild("Junkpiles"))
 
 	for _, root in ipairs(roots) do
 		if root then
@@ -420,6 +427,33 @@ local function collectTargets(category)
 			end
 		end
 	end
+
+	-- loot: dropped item models are direct Workspace children with ItemName
+	if category == "loot" then
+		for _, child in ipairs(workspace:GetChildren()) do
+			if child:IsA("Model") and child:FindFirstChild("ItemName") then
+				table.insert(found, child)
+			end
+		end
+		if state.lootFilter ~= nil then
+			local filtered = {}
+			for _, instance in ipairs(found) do
+				local itemName = instance:FindFirstChild("ItemName")
+				local itemValue = itemName and itemName:IsA("ValueBase") and type(itemName.Value) == "string" and itemName.Value or nil
+				if itemValue ~= nil then
+					if itemValue == state.lootFilter then
+						table.insert(filtered, instance)
+					end
+				else
+					local typeName = GameData and GameData.lootContainerType and GameData.lootContainerType(instance.Name)
+					if typeName and GameData.lootContains(typeName, state.lootFilter) then
+						table.insert(filtered, instance)
+					end
+				end
+			end
+			found = filtered
+		end
+	end
 	return found
 end
 
@@ -432,11 +466,19 @@ local function labelFor(category, instance)
 		local name = instance:FindFirstChild("PlayerName")
 		return name and name.Value or "Body Bag"
 	end
+	if category == "loot" then
+		local itemName = instance:FindFirstChild("ItemName")
+		if itemName and itemName:IsA("ValueBase") and type(itemName.Value) == "string" and itemName.Value ~= "" then
+			local amount = instance:FindFirstChild("Amount")
+			return itemName.Value .. (amount and type(amount.Value) == "number" and (" x" .. math.floor(amount.Value)) or "")
+		end
+	end
 	return instance.Name
 end
 
 local function buildObjectEsp(category, color)
 	local targets = collectTargets(category)
+	local origin = localPosition()
 	for _, instance in ipairs(targets) do
 		if objectBills[instance] == nil then
 			local adornee = instance
@@ -444,12 +486,14 @@ local function buildObjectEsp(category, color)
 				adornee = instance.PrimaryPart or instance:FindFirstChildWhichIsA("BasePart", true)
 			end
 			if adornee then
+				local distance = origin and (adornee.Position - origin).Magnitude or 0
+				if distance <= state.espDistance then
 				local bill = Instance.new("BillboardGui")
 				bill.Name = "decay_obj_" .. category
 				bill.AlwaysOnTop = true
 				bill.Size = UDim2.fromOffset(140, 14)
 				bill.StudsOffset = Vector3.new(0, 1.6, 0)
-				bill.MaxDistance = 1500
+				bill.MaxDistance = state.espDistance
 				bill.LightInfluence = 0
 				bill.Adornee = adornee
 				bill.ResetOnSpawn = false
@@ -471,6 +515,7 @@ local function buildObjectEsp(category, color)
 
 				bill.Parent = adornee
 				objectBills[instance] = { gui = bill, label = label, category = category }
+				end
 			end
 		end
 	end
@@ -626,6 +671,178 @@ local function setFullbright(enabled)
 		end)
 	else
 		stopFullbright()
+	end
+end
+
+-- steady aim ---------------------------------------------------------------
+-- Zeroes the game's sway sources while enabled:
+--   * GunSystem.ViewmodelMotion.CONFIG (bob / breath / look sway / aim roll)
+--   * ItemData Scope.Sway* (so newly equipped scopes start at 0)
+--   * tool attributes ScopeSwayAmount / ScopeSwaySpeed / RecoilMultiplier
+--   * Humanoid.CameraOffset jitter from HotbarScript.ShakeCamera
+-- 0268_TimeChanger-style tween overwrite does not apply here; the game reads the
+-- attributes every RenderStep, so setting them repeatedly is stable.
+local steadyAim = {
+	enabled = false,
+	token = 0,
+	motionBackup = nil,
+	scopeBackup = nil,
+}
+
+local STEADY_MOTION_ZERO = {
+	"StrafeRoll",
+	"StrafeShift",
+	"ForwardShift",
+	"ForwardTilt",
+	"VerticalShift",
+	"LandDip",
+	"LookYaw",
+	"LookPitch",
+	"LookMax",
+	"BobSpeed",
+	"BobAmount",
+	"BobRoll",
+	"Breath",
+	"AimCameraRoll",
+}
+
+local function steadyApply()
+	if not steadyAim.enabled then
+		return
+	end
+	local roots = {}
+	local camera = workspace.CurrentCamera
+	if camera then
+		table.insert(roots, camera)
+	end
+	local character = LocalPlayer.Character
+	if character then
+		table.insert(roots, character)
+	end
+	for _, root in ipairs(roots) do
+		for _, instance in ipairs(root:GetDescendants()) do
+			if instance:GetAttribute("ScopeSwayAmount") ~= nil then
+				pcall(function()
+					instance:SetAttribute("ScopeSwayAmount", 0)
+					instance:SetAttribute("ScopeSwaySpeed", 0)
+					instance:SetAttribute("ScopeSwayMoveMultiplier", 0)
+				end)
+			end
+			if instance:GetAttribute("RecoilMultiplier") ~= nil then
+				pcall(function()
+					instance:SetAttribute("RecoilMultiplier", 0)
+				end)
+			end
+		end
+	end
+	if character then
+		local humanoid = character:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			local offset = humanoid.CameraOffset
+			if offset ~= nil and offset.Magnitude > 0.0001 then
+				humanoid.CameraOffset = Vector3.zero
+			end
+		end
+	end
+end
+
+local function steadyAimOn()
+	if steadyAim.enabled then
+		return
+	end
+	steadyAim.enabled = true
+
+	local ok, motion = pcall(function()
+		local replicated = game:GetService("ReplicatedStorage")
+		local gunSystem = replicated:FindFirstChild("GunSystem")
+		local module = gunSystem and gunSystem:FindFirstChild("ViewmodelMotion")
+		return module and require(module) or nil
+	end)
+	if ok and type(motion) == "table" and type(motion.CONFIG) == "table" then
+		steadyAim.motionBackup = {}
+		for _, key in ipairs(STEADY_MOTION_ZERO) do
+			steadyAim.motionBackup[key] = motion.CONFIG[key]
+			motion.CONFIG[key] = 0
+		end
+		steadyAim.motionBackup.SprintOffset = motion.CONFIG.SprintOffset
+		steadyAim.motionBackup.SprintAngles = motion.CONFIG.SprintAngles
+		steadyAim.motionBackup.ToolSprintOffset = motion.CONFIG.ToolSprintOffset
+		steadyAim.motionBackup.ToolSprintAngles = motion.CONFIG.ToolSprintAngles
+		motion.CONFIG.SprintOffset = Vector3.zero
+		motion.CONFIG.SprintAngles = Vector3.zero
+		motion.CONFIG.ToolSprintOffset = Vector3.zero
+		motion.CONFIG.ToolSprintAngles = Vector3.zero
+	else
+		steadyAim.motionBackup = nil
+	end
+
+	if GameData and GameData.itemData then
+		local okData, data = pcall(GameData.itemData)
+		if okData and type(data) == "table" and type(data.Items) == "table" then
+			steadyAim.scopeBackup = {}
+			for name, item in pairs(data.Items) do
+				if type(item) == "table" and type(item.Scope) == "table" then
+					steadyAim.scopeBackup[name] = {
+						SwayAmount = item.Scope.SwayAmount,
+						SwaySpeed = item.Scope.SwaySpeed,
+						SwayMoveMultiplier = item.Scope.SwayMoveMultiplier,
+					}
+					item.Scope.SwayAmount = 0
+					item.Scope.SwaySpeed = 0
+					item.Scope.SwayMoveMultiplier = 0
+				end
+			end
+		end
+	end
+
+	steadyApply()
+	steadyAim.token += 1
+	local token = steadyAim.token
+	task.spawn(function()
+		while steadyAim.enabled and steadyAim.token == token do
+			steadyApply()
+			task.wait(0.15)
+		end
+	end)
+end
+
+local function steadyAimOff()
+	if not steadyAim.enabled then
+		return
+	end
+	steadyAim.enabled = false
+	steadyAim.token += 1
+
+	if steadyAim.motionBackup then
+		pcall(function()
+			local replicated = game:GetService("ReplicatedStorage")
+			local gunSystem = replicated:FindFirstChild("GunSystem")
+			local module = gunSystem and gunSystem:FindFirstChild("ViewmodelMotion")
+			local motion = module and require(module) or nil
+			if motion and type(motion.CONFIG) == "table" then
+				for key, value in pairs(steadyAim.motionBackup) do
+					motion.CONFIG[key] = value
+				end
+			end
+		end)
+		steadyAim.motionBackup = nil
+	end
+
+	if steadyAim.scopeBackup then
+		pcall(function()
+			local data = GameData and GameData.itemData and GameData.itemData()
+			if data and type(data.Items) == "table" then
+				for name, values in pairs(steadyAim.scopeBackup) do
+					local item = data.Items[name]
+					if type(item) == "table" and type(item.Scope) == "table" then
+						item.Scope.SwayAmount = values.SwayAmount
+						item.Scope.SwaySpeed = values.SwaySpeed
+						item.Scope.SwayMoveMultiplier = values.SwayMoveMultiplier
+					end
+				end
+			end
+		end)
+		steadyAim.scopeBackup = nil
 	end
 end
 
@@ -894,7 +1111,7 @@ local function buildHeldModel(player, tool, labelText)
 	bill.AlwaysOnTop = true
 	bill.Size = UDim2.fromOffset(100, 114)
 	bill.StudsOffset = Vector3.new(0, 3.1, 0)
-	bill.MaxDistance = 1200
+	bill.MaxDistance = state.espDistance
 	bill.LightInfluence = 0
 	bill.Adornee = head
 	bill.ResetOnSpawn = false
@@ -1104,7 +1321,7 @@ local function updateLosRays()
 					bill.Name = "decay_los_label"
 					bill.Size = UDim2.fromOffset(180, 14)
 					bill.AlwaysOnTop = true
-					bill.MaxDistance = 1200
+					bill.MaxDistance = state.espDistance
 					bill.LightInfluence = 0
 					bill.Adornee = part
 					bill.ResetOnSpawn = false
@@ -1127,7 +1344,7 @@ local function updateLosRays()
 				local target = head.Position
 				local direction = target - origin
 				local distance = direction.Magnitude
-				if distance > 0.5 then
+				if distance > 0.5 and distance <= state.espDistance then
 					entry.part.Size = Vector3.new(0.05, 0.05, distance)
 					entry.part.CFrame = CFrame.lookAt(origin + direction * 0.5, target)
 					entry.text.TextSize = state.espTextSize
@@ -1269,7 +1486,7 @@ local function collectNamed(root, nameSet, out)
 end
 
 -- nearest-first scan with a hard cap, so a forest of 2,519 trees cannot flood the UI
-local function nearestNamed(names, roots, limit)
+local function nearestNamed(names, roots, limit, maxDistance)
 	local nameSet = {}
 	for _, name in ipairs(names) do
 		nameSet[name] = true
@@ -1284,11 +1501,14 @@ local function nearestNamed(names, roots, limit)
 	for _, instance in ipairs(found) do
 		local anchor = anchorsOf(instance)
 		if anchor then
-			table.insert(scored, {
-				Instance = instance,
-				Anchor = anchor,
-				Distance = origin and (anchor.Position - origin).Magnitude or 0,
-			})
+			local distance = origin and (anchor.Position - origin).Magnitude or 0
+			if maxDistance == nil or origin == nil or distance <= maxDistance then
+				table.insert(scored, {
+					Instance = instance,
+					Anchor = anchor,
+					Distance = distance,
+				})
+			end
 		end
 	end
 	table.sort(scored, function(a, b)
@@ -1318,14 +1538,14 @@ end
 
 local function buildWorldEsp(category, names, roots, color, limit, labeler, width)
 	clearWorldEsp(category)
-	local targets = nearestNamed(names, roots, limit)
+	local targets = nearestNamed(names, roots, limit, state.espDistance)
 	for _, entry in ipairs(targets) do
 		local bill = Instance.new("BillboardGui")
 		bill.Name = "decay_" .. category
 		bill.AlwaysOnTop = true
 		bill.Size = UDim2.fromOffset(width or 150, 14)
 		bill.StudsOffset = Vector3.new(0, 1.7, 0)
-		bill.MaxDistance = 1200
+		bill.MaxDistance = state.espDistance
 		bill.LightInfluence = 0
 		bill.Adornee = entry.Anchor
 		bill.ResetOnSpawn = false
@@ -1995,6 +2215,22 @@ visuals:AddSlider({
 	end,
 })
 
+visuals:AddSlider({
+	Name = "ESP distance",
+	Min = 100,
+	Max = 3000,
+	Step = 50,
+	Default = 600,
+	Callback = function(value)
+		state.espDistance = value
+		refreshAllPlayers()
+		clearObjectEsp()
+		clearWorldEsp(nil)
+		clearAllHeldModels()
+		updateLosRays()
+	end,
+})
+
 visuals:AddToggle({
 	Name = "Sleeper ESP",
 	Default = false,
@@ -2015,19 +2251,6 @@ visuals:AddToggle({
 		state.bodyESP = value
 		if value then
 			buildObjectEsp("body", ESP_COLORS.body)
-		else
-			clearObjectEsp()
-		end
-	end,
-})
-
-visuals:AddToggle({
-	Name = "Loot ESP (crates / drops)",
-	Default = false,
-	Callback = function(value)
-		state.lootESP = value
-		if value then
-			buildObjectEsp("loot", ESP_COLORS.loot)
 		else
 			clearObjectEsp()
 		end
@@ -2129,6 +2352,18 @@ combat:AddToggle({
 })
 
 combat:AddToggle({
+	Name = "Steady aim (no sway / recoil)",
+	Default = false,
+	Callback = function(value)
+		if value then
+			steadyAimOn()
+		else
+			steadyAimOff()
+		end
+	end,
+})
+
+combat:AddToggle({
 	Name = "Skip wounded (downed)",
 	Default = true,
 	Callback = function(value)
@@ -2158,6 +2393,9 @@ combat:AddAccordion({
 local intel = window:AddTab({ Name = "Intel", Icon = "Map" })
 local world = window:AddTab({ Name = "World", Icon = "Box" })
 local itemsTab = window:AddTab({ Name = "Items", Icon = "User" })
+local resourcesTab = window:AddTab({ Name = "Resources", Icon = "Sun" })
+local lootTab = window:AddTab({ Name = "Loot", Icon = "Skull" })
+local raidLootTab = window:AddTab({ Name = "Raid", Icon = "Target" })
 local dataTab = window:AddTab({ Name = "Data", Icon = "Activity" })
 local utility = window:AddTab({ Name = "Utility", Icon = "Settings" })
 
@@ -2282,7 +2520,16 @@ end
 
 local function structureRows()
 	local groups, order = {}, {}
-	for _, root in ipairs({ structuresRoot(), deployablesRoot() }) do
+	local roots = {}
+	local structuresRoot_ = structuresRoot()
+	local deployablesRoot_ = deployablesRoot()
+	if structuresRoot_ then
+		table.insert(roots, structuresRoot_)
+	end
+	if deployablesRoot_ then
+		table.insert(roots, deployablesRoot_)
+	end
+	for _, root in ipairs(roots) do
 		if root then
 			for _, child in ipairs(root:GetChildren()) do
 				if child:IsA("Model") then
@@ -2384,6 +2631,432 @@ local STRUCTURE_NAMES = {
 local RESOURCE_NAMES = { "Metal Ore", "Stone", "Sulfur Ore", "Tree", "Wood", "Cloth", "Mushrooms" }
 local NPC_NAMES = { "Bear", "Scientist", "NPC", "Bandit" }
 
+-- resources / loot tab data ---------------------------------------------------
+local LOOT_CONTAINER_NAMES = {
+	"Wooden Crate",
+	"Military Crate",
+	"Food Crate",
+	"Barrel",
+	"Locked Crate",
+	"Supply Drop",
+	"Drop Stash",
+}
+
+local function resourceRoots()
+	local roots = {}
+	local ore = workspace:FindFirstChild("OreSpawns")
+	if ore then
+		table.insert(roots, ore)
+	end
+	local trees = workspace:FindFirstChild("TreeSpawns")
+	if trees then
+		table.insert(roots, trees)
+	end
+	return roots
+end
+
+local function resourceSummaryRows()
+	local roots = resourceRoots()
+	local origin = localPosition()
+	local rows = {}
+	for _, name in ipairs(RESOURCE_NAMES) do
+		local found = {}
+		local nameSet = { [name] = true }
+		for _, root in ipairs(roots) do
+			collectNamed(root, nameSet, found)
+		end
+		local nearest = nil
+		local total = 0
+		local hasAmount = false
+		for _, instance in ipairs(found) do
+			local anchor = anchorsOf(instance)
+			if origin and anchor then
+				local distance = (anchor.Position - origin).Magnitude
+				if nearest == nil or distance < nearest then
+					nearest = distance
+				end
+			end
+			local amount = readNumber(instance, "Amount")
+			if amount then
+				total += amount
+				hasAmount = true
+			end
+		end
+		local right = "x" .. #found
+		if nearest then
+			right ..= " · " .. math.floor(nearest) .. "m"
+		end
+		if hasAmount then
+			right ..= " · " .. math.floor(total)
+		end
+		table.insert(rows, {
+			Left = name,
+			Right = right,
+			RightColor = #found > 0 and ESP_COLORS.sleeper or nil,
+		})
+	end
+	return rows
+end
+
+local function resourceNodeRows()
+	local names = state.resourceFilter ~= "All" and { state.resourceFilter } or RESOURCE_NAMES
+	local entries = nearestNamed(names, resourceRoots(), 12, state.espDistance)
+	local rows = {}
+	for _, entry in ipairs(entries) do
+		local instance = entry.Instance
+		local bits = { instance.Name }
+		local amount = readNumber(instance, "Amount")
+		if amount then
+			table.insert(bits, "x" .. math.floor(amount))
+		end
+		local stage = readNumber(instance, "Stage")
+		if stage then
+			table.insert(bits, "S" .. math.floor(stage))
+		end
+		local health = readNumber(instance, "Health")
+		if health then
+			table.insert(bits, math.floor(health) .. "hp")
+		end
+		table.insert(rows, {
+			Left = table.concat(bits, " "),
+			Right = math.floor(entry.Distance) .. "m",
+		})
+	end
+	if #rows == 0 then
+		table.insert(rows, { Left = "no resource nodes in range", Right = "-" })
+	end
+	return rows
+end
+
+local function lootRoots()
+	local roots = {}
+	local function add(name)
+		local instance = workspace:FindFirstChild(name)
+		if instance then
+			table.insert(roots, instance)
+		end
+	end
+	add("Airdrops")
+	add("Supply Drop")
+	add("PlayerBuiltStructures")
+	add("GeneratedMonuments")
+	add("Junkpiles")
+	return roots
+end
+
+local function lootContainerRows()
+	local roots = lootRoots()
+	local entries = nearestNamed(LOOT_CONTAINER_NAMES, roots, 300, state.espDistance)
+	local groups, order = {}, {}
+	for _, entry in ipairs(entries) do
+		local name = entry.Instance.Name
+		local group = groups[name]
+		if group == nil then
+			group = {
+				Name = name,
+				Count = 0,
+				Nearest = math.huge,
+				Type = GameData and GameData.lootContainerType and GameData.lootContainerType(name) or nil,
+			}
+			groups[name] = group
+			table.insert(order, group)
+		end
+		group.Count += 1
+		group.Nearest = math.min(group.Nearest, entry.Distance)
+	end
+	table.sort(order, function(a, b)
+		return a.Nearest < b.Nearest
+	end)
+	local rows = {}
+	for _, group in ipairs(order) do
+		local show = true
+		if state.lootFilter ~= nil then
+			show = group.Type ~= nil and GameData and GameData.lootContains(group.Type, state.lootFilter) or false
+		end
+		if show then
+			table.insert(rows, {
+				Left = group.Name,
+				Right = "x" .. group.Count .. " · " .. math.floor(group.Nearest) .. "m",
+				Data = { Name = group.Name, Type = group.Type },
+				RightColor = state.lootFilter and ESP_COLORS.ally or nil,
+			})
+		end
+	end
+	if #rows == 0 then
+		table.insert(rows, {
+			Left = state.lootFilter and ("no container type contains " .. tostring(state.lootFilter)) or "no containers in range",
+			Right = "-",
+		})
+	end
+	return rows
+end
+
+local function lootDropRows()
+	local origin = localPosition()
+	local drops = GameData and GameData.droppedItems and GameData.droppedItems(origin) or {}
+	local rows = {}
+	for _, drop in ipairs(drops) do
+		if state.lootFilter == nil or drop.Name == state.lootFilter then
+			local left = drop.Name
+			if drop.Amount then
+				left ..= " x" .. drop.Amount
+			end
+			table.insert(rows, {
+				Left = left,
+				Right = drop.Distance and (math.floor(drop.Distance) .. "m") or "-",
+				RightColor = state.lootFilter and ESP_COLORS.ally or ESP_COLORS.loot,
+				Data = drop,
+			})
+		end
+	end
+	if #rows == 0 then
+		table.insert(rows, { Left = state.lootFilter and "no dropped item matches filter" or "no dropped items", Right = "-" })
+	end
+	return rows
+end
+
+-- raid looting ---------------------------------------------------------------
+local RAID_MATERIALS = { "Wood", "Stone", "Metal", "HighQualityMetal" }
+local RAID_STORAGE_NAMES = {
+	["Wooden Crate"] = true,
+	Furnace = true,
+	["Large Furnace"] = true,
+	["Electric Furnace"] = true,
+	Campfire = true,
+	["Sleeping Bag"] = true,
+	["Body Bag"] = true,
+	["Base Claim"] = true,
+}
+
+local function baseClaimRows()
+	local deployables = deployablesRoot()
+	local origin = localPosition()
+	local rows = {}
+	if deployables == nil then
+		return { { Left = "no deployables folder", Right = "-" } }
+	end
+	for _, child in ipairs(deployables:GetChildren()) do
+		if child.Name == "Base Claim" and child:IsA("Model") then
+			local anchor = anchorsOf(child)
+			local distance = origin and anchor and (anchor.Position - origin).Magnitude or 0
+			local structures = numberFolder(child, "Structures")
+			local bits = {}
+			for _, material in ipairs(RAID_MATERIALS) do
+				local count = structures[material]
+				if count and count > 0 then
+					local label = shortMaterial(material == "HighQualityMetal" and "High Quality Metal" or material)
+					table.insert(bits, label .. " " .. math.floor(count))
+				end
+			end
+			local id = readNumber(child, "Id")
+			table.insert(rows, {
+				Left = "Base Claim" .. (id and (" #" .. math.floor(id)) or ""),
+				Right = math.floor(distance) .. "m · " .. table.concat(bits, " "),
+				Data = child,
+			})
+		end
+	end
+	table.sort(rows, function(a, b)
+		return a.Left < b.Left
+	end)
+	if #rows == 0 then
+		table.insert(rows, { Left = "no base claims", Right = "-" })
+	end
+	return rows
+end
+
+local function raidBoxes(base)
+	local deployables = deployablesRoot()
+	local origin = localPosition()
+	local boxes = {}
+	if deployables == nil or base == nil then
+		return boxes
+	end
+	for _, child in ipairs(deployables:GetChildren()) do
+		if child:IsA("Model") then
+			local slots = child:GetAttribute("StorageSlots")
+			if RAID_STORAGE_NAMES[child.Name] or slots ~= nil then
+				local anchor = anchorsOf(child)
+				local inside = nil
+				if GameData and GameData.baseInsideTC then
+					inside = GameData.baseInsideTC(base, anchor and anchor.Position or nil)
+				end
+				if inside == nil or inside == true then
+					local distance = origin and anchor and (anchor.Position - origin).Magnitude or 0
+					table.insert(boxes, {
+						Model = child,
+						Name = child.Name,
+						Slots = type(slots) == "number" and math.floor(slots) or 0,
+						Distance = distance,
+					})
+				end
+			end
+		end
+	end
+	table.sort(boxes, function(a, b)
+		return a.Distance < b.Distance
+	end)
+	return boxes
+end
+
+local function baseContentRows(base)
+	if base == nil then
+		return { { Left = "pick a base claim", Right = "-" } }
+	end
+	local rows = {}
+	local health = readNumber(base, "Health")
+	if health then
+		table.insert(rows, { Left = "Health", Right = math.floor(health) .. " HP" })
+	end
+	local structures = numberFolder(base, "Structures")
+	local totalStructures = 0
+	for _, material in ipairs(RAID_MATERIALS) do
+		local count = structures[material]
+		if count and count > 0 then
+			totalStructures += count
+			local label = shortMaterial(material == "HighQualityMetal" and "High Quality Metal" or material)
+			table.insert(rows, { Left = label .. " structures", Right = tostring(math.floor(count)) })
+		end
+	end
+	if totalStructures > 0 then
+		table.insert(rows, { Left = "Total structures", Right = tostring(totalStructures) })
+	end
+
+	local upkeep = numberFolder(base, "UpkeepRemainder")
+	local upkeepBits = {}
+	for _, material in ipairs(RAID_MATERIALS) do
+		local value = upkeep[material]
+		if value and value > 0 then
+			local label = shortMaterial(material == "HighQualityMetal" and "High Quality Metal" or material)
+			table.insert(upkeepBits, label .. " " .. math.floor(value))
+		end
+	end
+	if #upkeepBits > 0 then
+		table.insert(rows, { Left = "Upkeep left", Right = table.concat(upkeepBits, " ") })
+	end
+	local price = numberFolder(base, "Price")
+	local priceBits = {}
+	for _, material in ipairs(RAID_MATERIALS) do
+		local value = price[material]
+		if value and value > 0 then
+			local label = shortMaterial(material == "HighQualityMetal" and "High Quality Metal" or material)
+			table.insert(priceBits, label .. " " .. math.floor(value))
+		end
+	end
+	if #priceBits > 0 then
+		table.insert(rows, { Left = "Upkeep / day", Right = table.concat(priceBits, " ") })
+	end
+
+	local locked = readBool(base, "IsLocked")
+	local hasLock = readBool(base, "HasLock")
+	local code = readBool(base, "Code")
+	local security = {}
+	if locked then
+		table.insert(security, "locked")
+	end
+	if hasLock then
+		table.insert(security, "lock")
+	end
+	if code then
+		table.insert(security, "code")
+	end
+	table.insert(rows, {
+		Left = "Security",
+		Right = #security > 0 and table.concat(security, " ") or "none",
+		RightColor = locked and ESP_COLORS.ally or ESP_COLORS.danger,
+	})
+
+	local inside = GameData and GameData.baseInsideTC and GameData.baseInsideTC(base, localPosition()) or nil
+	if inside ~= nil then
+		table.insert(rows, {
+			Left = "In TC range",
+			Right = inside and "yes" or "no",
+			RightColor = inside and ESP_COLORS.ally or ESP_COLORS.danger,
+		})
+	end
+
+	local deployables = deployablesRoot()
+	if deployables then
+		local turrets, traps, doors = 0, 0, 0
+		for _, child in ipairs(deployables:GetChildren()) do
+			local anchor = anchorsOf(child)
+			local inBase = GameData and GameData.baseInsideTC and GameData.baseInsideTC(base, anchor and anchor.Position or nil) or nil
+			if inBase == nil or inBase == true then
+				if child.Name == "Auto Turret" then
+					turrets += 1
+				elseif child.Name == "Shotgun Trap" or child.Name == "Flame Turret" then
+					traps += 1
+				elseif string.find(child.Name, "Door") then
+					doors += 1
+				end
+			end
+		end
+		table.insert(rows, { Left = "Auto turrets", Right = tostring(turrets) })
+		table.insert(rows, { Left = "Traps", Right = tostring(traps) })
+		table.insert(rows, { Left = "Doors", Right = tostring(doors) })
+	end
+
+	-- total explosives to wipe every listed structure
+	if GameData and GameData.raid then
+		local c4, rockets, dynamite = 0, 0, 0
+		for _, material in ipairs(RAID_MATERIALS) do
+			local count = structures[material]
+			if count and count > 0 then
+				local ok, raid = pcall(GameData.raid, material == "HighQualityMetal" and "High Quality Metal" or material)
+				if ok and raid then
+					for _, entry in ipairs(raid.Explosives) do
+						if entry.Item == "C4" then
+							c4 += entry.Count * count
+						elseif entry.Item == "Rocket" then
+							rockets += entry.Count * count
+						elseif entry.Item == "Dynamite" then
+							dynamite += entry.Count * count
+						end
+					end
+				end
+			end
+		end
+		if c4 + rockets + dynamite > 0 then
+			table.insert(rows, { Left = "Raid cost", Right = "C4 " .. c4 .. " · Rockets " .. rockets })
+			table.insert(rows, { Left = "Raid cost (dyn)", Right = "Dynamite " .. dynamite })
+		end
+	end
+
+	local decaying = base:FindFirstChild("Decaying")
+	if decaying then
+		local parts = {}
+		for _, value in ipairs(decaying:GetChildren()) do
+			if value:IsA("ValueBase") and value.Value == true then
+				table.insert(parts, shortMaterial(value.Name))
+			end
+		end
+		if #parts > 0 then
+			table.insert(rows, { Left = "Decaying", Right = table.concat(parts, ", "), RightColor = ESP_COLORS.danger })
+		end
+	end
+	return rows
+end
+
+local function boxContentRows(box)
+	if box == nil then
+		return { { Left = "pick a storage box", Right = "-" } }
+	end
+	local info = (GameData and GameData.storageContents and GameData.storageContents(box)) or { Known = false, Slots = 0, Items = {} }
+	local rows = {}
+	if info.Known then
+		for _, item in ipairs(info.Items) do
+			table.insert(rows, { Left = item.Name, Right = "x" .. item.Amount })
+		end
+		if #rows == 0 then
+			table.insert(rows, { Left = "box is empty", Right = "-" })
+		end
+	else
+		table.insert(rows, { Left = "contents not replicated", Right = "open once to load" })
+		table.insert(rows, { Left = "slots", Right = tostring(info.Slots) })
+	end
+	return rows
+end
+
 -- scientist / bandit folders only: never walk a whole monument (too many parts)
 local function npcRoots()
 	local roots = { workspace:FindFirstChild("Animals"), workspace:FindFirstChild("Junkpiles") }
@@ -2410,16 +3083,6 @@ world:AddToggle({
 		if not value then
 			clearWorldEsp("structure")
 			structureList.SetRows({})
-		end
-	end,
-})
-
-world:AddToggle({
-	Name = "Resource ESP (ore / trees)",
-	Callback = function(value)
-		state.resourceESP = value
-		if not value then
-			clearWorldEsp("resource")
 		end
 	end,
 })
@@ -2618,6 +3281,254 @@ itemsTab:AddLabel({
 })
 
 refreshItemsTab()
+
+-- Resources tab --------------------------------------------------------------
+local resourceFilterOptions = { "All" }
+for _, name in ipairs(RESOURCE_NAMES) do
+	table.insert(resourceFilterOptions, name)
+end
+
+resourcesTab:AddToggle({
+	Name = "Resource ESP (all resources)",
+	Callback = function(value)
+		state.resourceESP = value
+		if not value then
+			clearWorldEsp("resource")
+		end
+	end,
+})
+resourcesTab:AddAccordion({
+	Name = "Resource filter",
+	Options = resourceFilterOptions,
+	Default = "All",
+	Callback = function(value)
+		state.resourceFilter = value
+		clearWorldEsp("resource")
+	end,
+})
+local resourceList = resourcesTab:AddList({ Title = "Resources nearby (x · nearest)", MaxRows = 12 })
+local resourceNodeList = resourcesTab:AddList({ Title = "Nearest nodes", MaxRows = 12 })
+resourceList.SetRows(resourceSummaryRows())
+resourceNodeList.SetRows(resourceNodeRows())
+resourcesTab:AddButton({
+	Name = "Scan resources",
+	Callback = function()
+		resourceList.SetRows(resourceSummaryRows())
+		resourceNodeList.SetRows(resourceNodeRows())
+	end,
+})
+resourcesTab:AddLabel({
+	Name = "ResourceNote",
+	Muted = true,
+	Text = "ESP distance ปรับได้ที่ Visuals → ESP distance",
+})
+
+-- Loot tab -------------------------------------------------------------------
+lootTab:AddToggle({
+	Name = "Loot ESP (containers / drops)",
+	Default = false,
+	Callback = function(value)
+		state.lootESP = value
+		if value then
+			buildObjectEsp("loot", ESP_COLORS.loot)
+		else
+			clearObjectEsp()
+		end
+	end,
+})
+local lootFilterLabel = lootTab:AddLabel({ Name = "LootFilter", Text = "Tracking: all loot" })
+local refreshLootTab
+local lootItemSlots = lootTab:AddSlotGrid({
+	Title = "Pick an item to find",
+	Columns = 6,
+	Cell = 50,
+	OnClick = function(slot)
+		state.lootFilter = slot and slot.Name or nil
+		lootFilterLabel.Set(state.lootFilter and ("Tracking: " .. state.lootFilter) or "Tracking: all loot")
+		if state.lootESP then
+			clearObjectEsp()
+			buildObjectEsp("loot", ESP_COLORS.loot)
+		end
+		refreshLootTab()
+	end,
+})
+lootTab:AddButton({
+	Name = "Clear loot filter",
+	Callback = function()
+		state.lootFilter = nil
+		lootFilterLabel.Set("Tracking: all loot")
+		if state.lootESP then
+			clearObjectEsp()
+			buildObjectEsp("loot", ESP_COLORS.loot)
+		end
+		refreshLootTab()
+	end,
+})
+local lootTableList = lootTab:AddList({ Title = "Loot table (click a container)", MaxRows = 14 })
+local lootContainerList = lootTab:AddList({
+	Title = "Containers nearby (click for loot)",
+	MaxRows = 12,
+	OnClick = function(row)
+		local data = row and row.Data
+		if data == nil then
+			return
+		end
+		if data.Type == nil then
+			lootTableList.SetRows({ { Left = "no replicated loot table for " .. tostring(data.Name), Right = "-" } })
+			return
+		end
+		local table_ = GameData and GameData.lootTable and GameData.lootTable(data.Type) or nil
+		if table_ == nil then
+			lootTableList.SetRows({ { Left = "loot data unavailable", Right = "-" } })
+			return
+		end
+		local rows = {}
+		for _, entry in ipairs(table_.Rows) do
+			local tracked = state.lootFilter == entry.Item
+			local amount = entry.Min == entry.Max and tostring(entry.Min) or (entry.Min .. "-" .. entry.Max)
+			table.insert(rows, {
+				Left = (tracked and "★ " or "") .. entry.Item .. " ×" .. amount,
+				Right = entry.Chance .. "%",
+				RightColor = tracked and ESP_COLORS.ally or nil,
+			})
+		end
+		if #rows == 0 then
+			table.insert(rows, { Left = "empty loot table", Right = "-" })
+		end
+		lootTableList.SetRows(rows)
+	end,
+})
+local lootDropList = lootTab:AddList({ Title = "Dropped items nearby", MaxRows = 12 })
+
+refreshLootTab = function()
+	if GameData == nil then
+		return
+	end	lootFilterLabel.Set(state.lootFilter and ("Tracking: " .. state.lootFilter) or "Tracking: all loot")
+	if GameData.lootItemNames then
+		local slots = {}
+		for _, name in ipairs(GameData.lootItemNames()) do
+			local kind, color = dangerOf(name)
+			local item = GameData.getItem and GameData.getItem(name) or nil
+			local icon = item and item.Image or ""
+			local assetId = type(icon) == "string" and string.match(icon, "id=(%d+)") or nil
+			if assetId then
+				icon = "rbxassetid://" .. assetId
+			end
+			table.insert(slots, {
+				Name = name,
+				Icon = icon,
+				Danger = color,
+				Kind = kind,
+				Data = { Name = name, Source = "loot" },
+				Selected = state.lootFilter == name,
+			})
+		end
+		lootItemSlots.SetSlots(slots)
+	end
+	lootContainerList.SetRows(lootContainerRows())
+	lootDropList.SetRows(lootDropRows())
+end
+
+refreshLootTab()
+
+-- Raid tab -------------------------------------------------------------------
+raidLootTab:AddLabel({
+	Name = "RaidHeader",
+	Bold = true,
+	Text = "Raid looting (base claim target)",
+})
+local raidTargetLabel = raidLootTab:AddLabel({ Name = "RaidTarget", Text = "Target: none" })
+local raidBase = nil
+local raidBox = nil
+local refreshRaidLootTab
+
+local raidBaseList = raidLootTab:AddList({
+	Title = "Base claims (click to target)",
+	MaxRows = 10,
+	OnClick = function(row)
+		if row and row.Data then
+			raidBase = row.Data
+			raidBox = nil
+			refreshRaidLootTab()
+		end
+	end,
+})
+local raidBaseInfo = raidLootTab:AddList({ Title = "Base claim contents", MaxRows = 18 })
+local raidBoxList = raidLootTab:AddList({
+	Title = "Storage boxes in TC (click)",
+	MaxRows = 12,
+	OnClick = function(row)
+		if row and row.Data then
+			raidBox = row.Data
+			refreshRaidLootTab()
+		end
+	end,
+})
+local raidBoxInfo = raidLootTab:AddList({ Title = "Box contents", MaxRows = 14 })
+raidLootTab:AddButton({
+	Name = "Scan raid targets",
+	Callback = function()
+		refreshRaidLootTab()
+	end,
+})
+raidLootTab:AddLabel({
+	Name = "RaidNote",
+	Muted = true,
+	Text = "กล่องของฐานอื่นจะรู้ของข้างในหลังเปิดกล่องครั้งเดียว (เกมไม่ replicate ก่อนเปิด)",
+})
+
+refreshRaidLootTab = function()
+	raidBaseList.SetRows(baseClaimRows())
+	if raidBase == nil or raidBase.Parent == nil then
+		if raidBase ~= nil and raidBase.Parent == nil then
+			raidBase = nil
+			raidBox = nil
+		end
+		raidTargetLabel.Set("Target: none")
+		raidBaseInfo.SetRows({ { Left = "pick a base above", Right = "-" } })
+		raidBoxList.SetRows({})
+		raidBoxInfo.SetRows({})
+		return
+	end
+
+	local origin = localPosition()
+	local anchor = anchorsOf(raidBase)
+	local distance = origin and anchor and (anchor.Position - origin).Magnitude or 0
+	local id = readNumber(raidBase, "Id")
+	raidTargetLabel.Set("Target: Base Claim" .. (id and (" #" .. math.floor(id)) or "") .. " · " .. math.floor(distance) .. "m")
+	raidBaseInfo.SetRows(baseContentRows(raidBase))
+
+	local boxes = raidBoxes(raidBase)
+	local rows = {}
+	for _, box in ipairs(boxes) do
+		local info = GameData and GameData.storageContents and GameData.storageContents(box.Model) or nil
+		local right = box.Slots .. " slots · " .. math.floor(box.Distance) .. "m"
+		local color = nil
+		if info and info.Known then
+			right ..= " · loaded"
+			color = ESP_COLORS.ally
+		end
+		table.insert(rows, {
+			Left = box.Name,
+			Right = right,
+			Data = box.Model,
+			RightColor = color,
+		})
+	end
+	if #rows == 0 then
+		table.insert(rows, { Left = "no storage boxes in TC", Right = "-" })
+	end
+	raidBoxList.SetRows(rows)
+
+	if raidBox ~= nil and raidBox.Parent ~= nil then
+		raidBoxInfo.SetRows(boxContentRows(raidBox))
+	else
+		raidBox = nil
+		raidBoxInfo.SetRows({ { Left = "pick a box above", Right = "-" } })
+	end
+end
+
+refreshRaidLootTab()
 
 -- Data tab --------------------------------------------------------------------
 -- Raid calculator + item / recipe / research / loot database. Everything is
@@ -3238,6 +4149,7 @@ local function Unload()
 	end)
 	pcall(clearAllHeldModels)
 	pcall(clearAllLosRays)
+	pcall(steadyAimOff)
 	if state.perf then
 		pcall(setPerformance, false)
 	end
@@ -3453,10 +4365,18 @@ track(RunService.Heartbeat:Connect(function(dt)
 		local deployables = deployablesRoot()
 		local structures = structuresRoot()
 
-		if state.structureESP and (deployables or structures) then			buildWorldEsp(
+		if state.structureESP and (deployables or structures) then
+			local structureRoots = {}
+			if deployables then
+				table.insert(structureRoots, deployables)
+			end
+			if structures then
+				table.insert(structureRoots, structures)
+			end
+			buildWorldEsp(
 				"structure",
 				STRUCTURE_NAMES,
-				{ deployables, structures },
+				structureRoots,
 				ESP_COLORS.loot,
 				70,
 				structureLabel,
@@ -3466,7 +4386,8 @@ track(RunService.Heartbeat:Connect(function(dt)
 		end
 
 		if state.resourceESP then
-			buildWorldEsp("resource", RESOURCE_NAMES, { workspace:FindFirstChild("OreSpawns"), workspace:FindFirstChild("TreeSpawns") }, ESP_COLORS.sleeper, 60, function(instance)
+			local resourceNames = state.resourceFilter ~= "All" and { state.resourceFilter } or RESOURCE_NAMES
+			buildWorldEsp("resource", resourceNames, resourceRoots(), ESP_COLORS.sleeper, 60, function(instance)
 				local stage = readNumber(instance, "Stage")
 				local health = readNumber(instance, "Health")
 				local amount = readNumber(instance, "Amount")
@@ -3511,8 +4432,17 @@ track(RunService.Heartbeat:Connect(function(dt)
 			buildWorldEsp("vehicle", { "Boat" }, { workspace }, ESP_COLORS.ally, 10, nil)
 		end
 
-		if itemTarget ~= nil then
+		local activeName = window and window.ActiveTab and window.ActiveTab.Name or nil
+		if activeName == "Items" then
 			refreshItemsTab()
+		elseif activeName == "Resources" then
+			resourceList.SetRows(resourceSummaryRows())
+			resourceNodeList.SetRows(resourceNodeRows())
+		elseif activeName == "Loot" then
+			lootContainerList.SetRows(lootContainerRows())
+			lootDropList.SetRows(lootDropRows())
+		elseif activeName == "Raid" then
+			refreshRaidLootTab()
 		end
 	end
 

@@ -275,6 +275,21 @@ function instanceMethods:GetChildren()
 	return out
 end
 
+function instanceMethods:Add(child)
+	child.Parent = self
+	return child
+end
+
+function instanceMethods:Remove(child)
+	for index, other in ipairs(self._children) do
+		if other == child then
+			table.remove(self._children, index)
+			return true
+		end
+	end
+	return false
+end
+
 function instanceMethods:FindFirstChild(name, recursive)
 	for _, child in ipairs(self._children) do
 		if child.Name == name then
@@ -447,6 +462,13 @@ instanceMeta.__newindex = function(self, key, value)
 end
 
 Instance = {}
+local function makeValue(className, name, value)
+	local inst = Instance.new(className)
+	inst.Name = name
+	inst.Value = value
+	return inst
+end
+
 function Instance.new(className)
 	return setmetatable({
 		ClassName = className,
@@ -755,6 +777,95 @@ function Workspace:Raycast()
 	return nil
 end
 
+-- resource / loot fixtures ------------------------------------------------------
+local function makeModel(name, position)
+	local model = Instance.new("Model")
+	model.Name = name
+	local part = Instance.new("Part")
+	part.Name = "Core"
+	part.Size = Vector3.new(2, 2, 2)
+	part.Position = position
+	part.Parent = model
+	model.Parent = Workspace
+	return model
+end
+
+local oreSpawns = Instance.new("Folder")
+oreSpawns.Name = "OreSpawns"
+oreSpawns.Parent = Workspace
+local metalOre = makeModel("Metal Ore", Vector3.new(10, 0, 0))
+metalOre.Parent = oreSpawns
+local stoneOre = makeModel("Stone", Vector3.new(12, 0, 0))
+stoneOre.Parent = oreSpawns
+
+local treeSpawns = Instance.new("Folder")
+treeSpawns.Name = "TreeSpawns"
+treeSpawns.Parent = Workspace
+local tree = makeModel("Tree", Vector3.new(-10, 0, 0))
+tree.Parent = treeSpawns
+
+local playerBuilt = Instance.new("Folder")
+playerBuilt.Name = "PlayerBuiltStructures"
+playerBuilt.Parent = Workspace
+local deployables = Instance.new("Folder")
+deployables.Name = "Deployables"
+deployables.Parent = playerBuilt
+local crate = makeModel("Wooden Crate", Vector3.new(5, 0, 5))
+crate.Parent = deployables
+crate:SetAttribute("StorageSlots", 12)
+crate:SetAttribute("StorageKey", "crate1")
+
+local baseClaim = makeModel("Base Claim", Vector3.new(0, 0, 0))
+baseClaim.Parent = deployables
+baseClaim:SetAttribute("StorageSlots", 10)
+baseClaim:SetAttribute("StorageKey", "base1")
+baseClaim:Add(makeValue("IntValue", "Id", 7))
+baseClaim:Add(makeValue("NumberValue", "Health", 5000))
+baseClaim:Add(makeValue("BoolValue", "IsLocked", true))
+baseClaim:Add(makeValue("BoolValue", "HasLock", true))
+baseClaim:Add(makeValue("BoolValue", "Code", true))
+local structures = makeValue("Folder", "Structures", nil)
+structures:Add(makeValue("IntValue", "Wood", 10))
+structures:Add(makeValue("IntValue", "Stone", 3))
+structures:Add(makeValue("IntValue", "Metal", 5))
+structures:Add(makeValue("IntValue", "HighQualityMetal", 2))
+baseClaim:Add(structures)
+local upkeep = makeValue("Folder", "UpkeepRemainder", nil)
+upkeep:Add(makeValue("NumberValue", "Wood", 500))
+upkeep:Add(makeValue("NumberValue", "Metal", 120))
+baseClaim:Add(upkeep)
+local price = makeValue("Folder", "Price", nil)
+price:Add(makeValue("NumberValue", "Wood", 50))
+price:Add(makeValue("NumberValue", "Metal", 10))
+baseClaim:Add(price)
+local decaying = makeValue("Folder", "Decaying", nil)
+decaying:Add(makeValue("BoolValue", "Wood", false))
+decaying:Add(makeValue("BoolValue", "Metal", true))
+baseClaim:Add(decaying)
+local system = makeValue("Folder", "System", nil)
+system:Add(makeValue("Vector3Value", "Top", Vector3.new(100, 100, 100)))
+system:Add(makeValue("Vector3Value", "Bot", Vector3.new(-100, -100, -100)))
+baseClaim:Add(system)
+local authorized = makeValue("Folder", "AuthorizedPlayers", nil)
+authorized:Add(makeValue("NumberValue", "555", 555))
+baseClaim:Add(authorized)
+
+local torchDrop = Instance.new("Model")
+torchDrop.Name = "Torch"
+local torchPart = Instance.new("Part")
+torchPart.Name = "Core"
+torchPart.Position = Vector3.new(3, 0, 3)
+torchPart.Parent = torchDrop
+local torchName = Instance.new("StringValue")
+torchName.Name = "ItemName"
+torchName.Value = "Torch"
+torchName.Parent = torchDrop
+local torchAmount = Instance.new("NumberValue")
+torchAmount.Name = "Amount"
+torchAmount.Value = 2
+torchAmount.Parent = torchDrop
+torchDrop.Parent = Workspace
+
 -- characters -------------------------------------------------------------------
 local function makeCharacter(name, position)
 	local model = Instance.new("Model")
@@ -811,7 +922,9 @@ local function makePlayer(name, userId, position)
 	player.Name = name
 	player.UserId = userId
 	player.Character = makeCharacter(name, position)
-	player.PlayerGui = makeInventoryGui()
+	local playerGui = makeInventoryGui()
+	playerGui.Parent = player
+	player.PlayerGui = playerGui
 	local team = Instance.new("NumberValue")
 	team.Name = "CustomTeam"
 	team.Value = 0
@@ -828,6 +941,34 @@ end
 
 local LocalPlayer = makePlayer("Tester", 555, Vector3.new(0, 0, 0))
 local Enemy = makePlayer("Enemy", 777, Vector3.new(50, 0, 50))
+
+-- steady-aim viewmodel (attributes live on camera descendants)
+local viewModel = Instance.new("Model")
+viewModel.Name = "ViewModel"
+viewModel.Parent = camera
+local viewModelHandle = Instance.new("Part")
+viewModelHandle.Name = "Handle"
+viewModelHandle.Parent = viewModel
+viewModel:SetAttribute("ScopeSwayAmount", 0.35)
+viewModel:SetAttribute("ScopeSwaySpeed", 0.9)
+viewModel:SetAttribute("ScopeSwayMoveMultiplier", 3)
+viewModel:SetAttribute("RecoilMultiplier", 1)
+
+-- StorageViews: the crate contents are known after (mock) opening it
+local storageViews = Instance.new("Folder")
+storageViews.Name = "StorageViews"
+storageViews.Parent = LocalPlayer.PlayerGui
+local crateView = Instance.new("Folder")
+crateView.Name = "crate1"
+crateView.Parent = storageViews
+local crateStorage = Instance.new("Folder")
+crateStorage.Name = "Storage"
+crateStorage.Parent = crateView
+local crateSlot = Instance.new("StringValue")
+crateSlot.Name = "Slot1"
+crateSlot.Parent = crateStorage
+crateSlot:Add(makeValue("StringValue", "ItemName", "Rifle Bullet"))
+crateSlot:Add(makeValue("NumberValue", "Amount", 50))
 
 -- Enemy loadout: equipped C4, crafting Dynamite x3, MP5 skin, blueprints ------
 local enemySettings = Instance.new("Folder")
