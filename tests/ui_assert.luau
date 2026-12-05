@@ -388,6 +388,32 @@ roadSignsSlot.Activated:Fire()
 local lootFilterLabel = findByName("LootFilter")
 check(lootFilterLabel ~= nil and string.find(lootFilterLabel.Text, "Road Signs", 1, true) ~= nil, "loot filter tracks Road Signs")
 
+local ropeSlot = nil
+for _, instance in ipairs(lootPickCard:GetDescendants()) do
+	if instance.ClassName == "TextButton" and string.match(instance.Name, "^Slot%d+$") then
+		for _, child in ipairs(instance:GetChildren()) do
+			if child.ClassName == "TextLabel" and child.Text == "Rope" then
+				ropeSlot = instance
+			end
+		end
+	end
+end
+check(ropeSlot ~= nil, "loot filter has the Rope slot")
+ropeSlot.Activated:Fire()
+check(string.find(lootFilterLabel.Text, "Rope", 1, true) ~= nil, "loot filter multi-select adds Rope")
+
+fireButton("Raid ESP (all storage / loot in map)")
+RunService.Heartbeat:Fire(3.2)
+local raidEspCount = countIn(Workspace, function(instance)
+	return instance.Name == "decay_raid_esp"
+end)
+check(raidEspCount >= 2, "raid ESP marks all map storage/containers")
+fireButton("Raid ESP (all storage / loot in map)")
+RunService.Heartbeat:Fire(3.2)
+check(countIn(Workspace, function(instance)
+	return instance.Name == "decay_raid_esp"
+end) == 0, "raid ESP clears when off")
+
 local containersHeader = findLabelStarting("Containers nearby")
 check(containersHeader ~= nil, "loot containers list exists")
 check(rowCount(containersHeader.Parent) > 0, "filtered loot containers rendered")

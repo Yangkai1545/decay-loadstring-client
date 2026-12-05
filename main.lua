@@ -129,7 +129,8 @@ local state = {
 	npcESP = false,
 	vehicleESP = false,
 	lootESP = false,
-	lootFilter = nil,
+	lootFilters = {},
+	raidESP = false,
 	-- utility
 	perf = false,
 	overlay = false,
@@ -435,20 +436,19 @@ local function collectTargets(category)
 				table.insert(found, child)
 			end
 		end
-		if state.lootFilter ~= nil then
+		if lootFilterActive() then
 			local filtered = {}
 			for _, instance in ipairs(found) do
 				local itemName = instance:FindFirstChild("ItemName")
 				local itemValue = itemName and itemName:IsA("ValueBase") and type(itemName.Value) == "string" and itemName.Value or nil
+				local include = false
 				if itemValue ~= nil then
-					if itemValue == state.lootFilter then
-						table.insert(filtered, instance)
-					end
+					include = lootFilterHas(itemValue)
 				else
-					local typeName = GameData and GameData.lootContainerType and GameData.lootContainerType(instance.Name)
-					if typeName and GameData.lootContains(typeName, state.lootFilter) then
-						table.insert(filtered, instance)
-					end
+					include = lootFilterMatchesContainer(instance.Name)
+				end
+				if include then
+					table.insert(filtered, instance)
 				end
 			end
 			found = filtered
@@ -519,6 +519,45 @@ local function buildObjectEsp(category, color)
 			end
 		end
 	end
+end
+
+-- loot item multi-select helpers ------------------------------------------------
+local function lootFilterActive()
+	return next(state.lootFilters) ~= nil
+end
+
+local function lootFilterHas(name)
+	return type(name) == "string" and state.lootFilters[name] == true
+end
+
+local function lootFilterMatchesContainer(containerName)
+	if not lootFilterActive() then
+		return true
+	end
+	local typeName = GameData and GameData.lootContainerType and GameData.lootContainerType(containerName)
+	if typeName == nil then
+		return true
+	end
+	for item in pairs(state.lootFilters) do
+		if GameData and GameData.lootContains and GameData.lootContains(typeName, item) then
+			return true
+		end
+	end
+	return false
+end
+
+local function lootFilterText()
+	local items = {}
+	for name in pairs(state.lootFilters) do
+		table.insert(items, name)
+	end
+	table.sort(items)
+	if #items == 0 then
+		return "Tracking: all loot"
+	elseif #items <= 2 then
+		return "Tracking: " .. table.concat(items, ", ")
+	end
+	return "Tracking: " .. #items .. " items"
 end
 
 -- fullbright ----------------------------------------------------------------
@@ -2833,21 +2872,21 @@ local function lootContainerRows()
 	local rows = {}
 	for _, group in ipairs(order) do
 		local show = true
-		if state.lootFilter ~= nil then
-			show = group.Type ~= nil and GameData and GameData.lootContains(group.Type, state.lootFilter) or false
+		if lootFilterActive() then
+			show = lootFilterMatchesContainer(group.Name)
 		end
 		if show then
 			table.insert(rows, {
 				Left = group.Name,
 				Right = "x" .. group.Count .. " · " .. math.floor(group.Nearest) .. "m",
 				Data = { Name = group.Name, Type = group.Type },
-				RightColor = state.lootFilter and ESP_COLORS.ally or nil,
+				RightColor = lootFilterActive() and ESP_COLORS.ally or nil,
 			})
 		end
 	end
 	if #rows == 0 then
 		table.insert(rows, {
-			Left = state.lootFilter and ("no container type contains " .. tostring(state.lootFilter)) or "no containers in range",
+			Left = lootFilterActive() and "no container type matches the selected items" or "no containers in range",
 			Right = "-",
 		})
 	end
@@ -2859,7 +2898,7 @@ local function lootDropRows()
 	local drops = GameData and GameData.droppedItems and GameData.droppedItems(origin) or {}
 	local rows = {}
 	for _, drop in ipairs(drops) do
-		if state.lootFilter == nil or drop.Name == state.lootFilter then
+		if not lootFilterActive() or lootFilterHas(drop.Name) then
 			local left = drop.Name
 			if drop.Amount then
 				left ..= " x" .. drop.Amount
@@ -2867,13 +2906,13 @@ local function lootDropRows()
 			table.insert(rows, {
 				Left = left,
 				Right = drop.Distance and (math.floor(drop.Distance) .. "m") or "-",
-				RightColor = state.lootFilter and ESP_COLORS.ally or ESP_COLORS.loot,
+				RightColor = lootFilterActive() and ESP_COLORS.ally or ESP_COLORS.loot,
 				Data = drop,
 			})
 		end
 	end
 	if #rows == 0 then
-		table.insert(rows, { Left = state.lootFilter and "no dropped item matches filter" or "no dropped items", Right = "-" })
+		table.insert(rows, { Left = lootFilterActive() and "no dropped item matches the selected items" or "no dropped items", Right = "-" })
 	end
 	return rows
 end
@@ -3118,6 +3157,148 @@ local function boxContentRows(box)
 		table.insert(rows, { Left = "slots", Right = tostring(info.Slots) })
 	end
 	return rows
+end
+
+-- raid ESP: every storage / loot container / dropped item on the map ----------
+local raidEspBills = {}
+
+local function clearRaidEsp()
+	for instance, entry in pairs(raidEspBills) do
+		if entry.bill then
+			pcall(function()
+				entry.bill:Destroy()
+			end)
+		end
+	end
+	raidEspBills = {}
+end
+
+local function contentsMatchFilters(items)
+	if not lootFilterActive() then
+		return false
+	end
+	for _, item in ipairs(items) do
+		if state.lootFilters[item.Name] then
+			return true
+		end
+	end
+	return false
+end
+
+local function raidEspTargets()
+	local origin = localPosition()
+	local targets = {}
+	local seen = {}
+	local function add(instance, kind, label, color)
+		if instance == nil or seen[instance] then
+			return
+		end
+		local anchor = anchorsOf(instance)
+		if anchor == nil then
+			return
+		end
+		local distance = origin and (anchor.Position - origin).Magnitude or 0
+		if distance > state.espDistance then
+			return
+		end
+		seen[instance] = true
+		table.insert(targets, {
+			Instance = instance,
+			Anchor = anchor,
+			Distance = distance,
+			Kind = kind,
+			Label = label,
+			Color = color,
+		})
+	end
+
+	local deployables = deployablesRoot()
+	if deployables then
+		for _, child in ipairs(deployables:GetChildren()) do
+			if child:IsA("Model") then
+				local slots = child:GetAttribute("StorageSlots")
+				if RAID_STORAGE_NAMES[child.Name] or slots ~= nil then
+					local info = GameData and GameData.storageContents and GameData.storageContents(child) or nil
+					local label = child.Name .. (type(slots) == "number" and (" [" .. math.floor(slots) .. " slots]") or "")
+					local color = ESP_COLORS.loot
+					local include = true
+					if info and info.Known then
+						label ..= " · " .. #info.Items .. " items"
+						if contentsMatchFilters(info.Items) then
+							color = ESP_COLORS.ally
+							label = "★ " .. label
+						elseif lootFilterActive() then
+							include = false
+						end
+					else
+						label ..= " · contents ?"
+					end
+					if include then
+						add(child, "storage", label, color)
+					end
+				end
+			end
+		end
+	end
+
+	for _, entry in ipairs(nearestNamed(LOOT_CONTAINER_NAMES, lootRoots(), 250, state.espDistance)) do
+		if lootFilterMatchesContainer(entry.Instance.Name) then
+			local typeName = GameData and GameData.lootContainerType and GameData.lootContainerType(entry.Instance.Name)
+			local label = entry.Instance.Name .. (typeName and (" · " .. typeName) or "")
+			local match = lootFilterActive()
+			add(entry.Instance, "loot", (match and "★ " or "") .. label, match and ESP_COLORS.ally or ESP_COLORS.loot)
+		end
+	end
+
+	local drops = GameData and GameData.droppedItems and GameData.droppedItems(origin) or {}
+	for _, drop in ipairs(drops) do
+		if not lootFilterActive() or lootFilterHas(drop.Name) then
+			local label = drop.Name .. (drop.Amount and (" x" .. drop.Amount) or "")
+			add(drop.Model, "drop", label, lootFilterActive() and ESP_COLORS.ally or ESP_COLORS.loot)
+		end
+	end
+
+	table.sort(targets, function(a, b)
+		return a.Distance < b.Distance
+	end)
+	return targets
+end
+
+local function buildRaidEsp()
+	clearRaidEsp()
+	if not state.raidESP then
+		return
+	end
+	for _, entry in ipairs(raidEspTargets()) do
+		local bill = Instance.new("BillboardGui")
+		bill.Name = "decay_raid_esp"
+		bill.AlwaysOnTop = true
+		bill.Size = UDim2.fromOffset(190, 14)
+		bill.StudsOffset = Vector3.new(0, 1.8, 0)
+		bill.MaxDistance = state.espDistance
+		bill.LightInfluence = 0
+		bill.Adornee = entry.Anchor
+		bill.ResetOnSpawn = false
+
+		local label = Instance.new("TextLabel")
+		label.BackgroundTransparency = 1
+		label.Size = UDim2.fromScale(1, 1)
+		label.Font = Enum.Font.BuilderSansMedium
+		label.TextSize = state.espTextSize
+		label.TextColor3 = entry.Color
+		label.TextTruncate = Enum.TextTruncate.AtEnd
+		label.Text = entry.Label
+		label.Parent = bill
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.new(0, 0, 0)
+		stroke.Thickness = 1
+		stroke.Transparency = 0.3
+		stroke.Parent = label
+
+		bill.Parent = entry.Anchor
+		raidEspBills[entry.Instance] = { bill = bill }
+	end
 end
 
 -- scientist / bandit folders only: never walk a whole monument (too many parts)
@@ -3625,8 +3806,15 @@ local lootItemSlots = lootTab:AddSlotGrid({
 	Columns = 6,
 	Cell = 50,
 	OnClick = function(slot)
-		state.lootFilter = slot and slot.Name or nil
-		lootFilterLabel.Set(state.lootFilter and ("Tracking: " .. state.lootFilter) or "Tracking: all loot")
+		local name = slot and slot.Name
+		if type(name) == "string" and name ~= "" then
+			if state.lootFilters[name] then
+				state.lootFilters[name] = nil
+			else
+				state.lootFilters[name] = true
+			end
+		end
+		lootFilterLabel.Set(lootFilterText())
 		if state.lootESP then
 			clearObjectEsp()
 			buildObjectEsp("loot", ESP_COLORS.loot)
@@ -3637,8 +3825,8 @@ local lootItemSlots = lootTab:AddSlotGrid({
 lootTab:AddButton({
 	Name = "Clear loot filter",
 	Callback = function()
-		state.lootFilter = nil
-		lootFilterLabel.Set("Tracking: all loot")
+		state.lootFilters = {}
+		lootFilterLabel.Set(lootFilterText())
 		if state.lootESP then
 			clearObjectEsp()
 			buildObjectEsp("loot", ESP_COLORS.loot)
@@ -3666,7 +3854,7 @@ local lootContainerList = lootTab:AddList({
 		end
 		local rows = {}
 		for _, entry in ipairs(table_.Rows) do
-			local tracked = state.lootFilter == entry.Item
+			local tracked = state.lootFilters[entry.Item] == true
 			local amount = entry.Min == entry.Max and tostring(entry.Min) or (entry.Min .. "-" .. entry.Max)
 			table.insert(rows, {
 				Left = (tracked and "★ " or "") .. entry.Item .. " ×" .. amount,
@@ -3685,7 +3873,8 @@ local lootDropList = lootTab:AddList({ Title = "Dropped items nearby", MaxRows =
 refreshLootTab = function()
 	if GameData == nil then
 		return
-	end	lootFilterLabel.Set(state.lootFilter and ("Tracking: " .. state.lootFilter) or "Tracking: all loot")
+	end
+	lootFilterLabel.Set(lootFilterText())
 	if GameData.lootItemNames then
 		local slots = {}
 		for _, name in ipairs(GameData.lootItemNames()) do
@@ -3702,7 +3891,7 @@ refreshLootTab = function()
 				Danger = color,
 				Kind = kind,
 				Data = { Name = name, Source = "loot" },
-				Selected = state.lootFilter == name,
+				Selected = state.lootFilters[name] == true,
 			})
 		end
 		lootItemSlots.SetSlots(slots)
@@ -3723,6 +3912,116 @@ local raidTargetLabel = raidLootTab:AddLabel({ Name = "RaidTarget", Text = "Targ
 local raidBase = nil
 local raidBox = nil
 local refreshRaidLootTab
+local refreshRaidFilterGrid
+
+raidLootTab:AddToggle({
+	Name = "Raid ESP (all storage / loot in map)",
+	Default = false,
+	Callback = function(value)
+		state.raidESP = value
+		if value then
+			buildRaidEsp()
+		else
+			clearRaidEsp()
+		end
+	end,
+})
+
+local raidFilterLabel = raidLootTab:AddLabel({ Name = "RaidFilter", Text = "Tracking: all loot" })
+local raidFilterGrid = raidLootTab:AddSlotGrid({
+	Title = "Items to find (multi-select)",
+	Columns = 6,
+	Cell = 50,
+	OnClick = function(slot)
+		local name = slot and slot.Name
+		if type(name) == "string" and name ~= "" then
+			if state.lootFilters[name] then
+				state.lootFilters[name] = nil
+			else
+				state.lootFilters[name] = true
+			end
+		end
+		refreshRaidFilterGrid()
+		if state.raidESP then
+			buildRaidEsp()
+		end
+		if state.lootESP then
+			clearObjectEsp()
+			buildObjectEsp("loot", ESP_COLORS.loot)
+		end
+		refreshLootTab()
+	end,
+})
+raidLootTab:AddButton({
+	Name = "Clear raid item filter",
+	Callback = function()
+		state.lootFilters = {}
+		refreshRaidFilterGrid()
+		if state.raidESP then
+			buildRaidEsp()
+		end
+		if state.lootESP then
+			clearObjectEsp()
+			buildObjectEsp("loot", ESP_COLORS.loot)
+		end
+		refreshLootTab()
+	end,
+})
+
+local function raidFilterNames()
+	local set, names = {}, {}
+	local function add(name)
+		if type(name) == "string" and name ~= "" and not set[name] then
+			set[name] = true
+			table.insert(names, name)
+		end
+	end
+	if GameData and GameData.lootItemNames then
+		for _, name in ipairs(GameData.lootItemNames()) do
+			add(name)
+		end
+	end
+	local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+	local views = GameData and GameData.storageViews and GameData.storageViews(playerGui) or {}
+	for _, view in ipairs(views) do
+		for _, slot in ipairs(view.Slots) do
+			add(slot.Name)
+		end
+	end
+	local origin = localPosition()
+	local drops = GameData and GameData.droppedItems and GameData.droppedItems(origin) or {}
+	for _, drop in ipairs(drops) do
+		add(drop.Name)
+	end
+	table.sort(names)
+	return names
+end
+
+refreshRaidFilterGrid = function()
+	if GameData == nil then
+		return
+	end
+	raidFilterLabel.Set(lootFilterText())
+	local slots = {}
+	for _, name in ipairs(raidFilterNames()) do
+		local kind, color = dangerOf(name)
+		local item = GameData.getItem and GameData.getItem(name) or nil
+		local icon = item and item.Image or ""
+		local assetId = type(icon) == "string" and string.match(icon, "id=(%d+)") or nil
+		if assetId then
+			icon = "rbxassetid://" .. assetId
+		end
+		table.insert(slots, {
+			Name = name,
+			Icon = icon,
+			Danger = color,
+			Kind = kind,
+			Data = { Name = name, Source = "raid" },
+			Selected = state.lootFilters[name] == true,
+		})
+	end
+	raidFilterGrid.SetSlots(slots)
+end
 
 local raidBaseList = raidLootTab:AddList({
 	Title = "Base claims (click to target)",
@@ -3808,12 +4107,14 @@ refreshRaidLootTab = function()
 		raidBox = nil
 		raidBoxInfo.SetRows({ { Left = "pick a box above", Right = "-" } })
 	end
+	refreshRaidFilterGrid()
 end
 
+refreshRaidFilterGrid()
 refreshRaidLootTab()
 
 -- Data tab --------------------------------------------------------------------
-do
+local function buildDataTab()
 -- Raid calculator + item / recipe / research / loot database. Everything is
 -- read from ReplicatedStorage.ItemData and LootSettings through gamedata.lua;
 -- only the structure HP table is mirrored from ReplicatedStorage.Structures.
@@ -4282,6 +4583,8 @@ loadGameData = function()
 end
 
 end
+
+buildDataTab()
 -- Utility --------------------------------------------------------------------
 utility:AddToggle({
 	Name = "Performance pack (fog / particles)",
@@ -4433,6 +4736,7 @@ local function Unload()
 	end)
 	pcall(clearAllHeldModels)
 	pcall(clearAllLosRays)
+	pcall(clearRaidEsp)
 	pcall(steadyAimOff)
 	if state.perf then
 		pcall(setPerformance, false)
@@ -4714,6 +5018,12 @@ track(RunService.Heartbeat:Connect(function(dt)
 
 		if state.vehicleESP then
 			buildWorldEsp("vehicle", { "Boat" }, { workspace }, ESP_COLORS.ally, 10, nil)
+		end
+
+		if state.raidESP then
+			buildRaidEsp()
+		else
+			clearRaidEsp()
 		end
 
 		local activeName = window and window.ActiveTab and window.ActiveTab.Name or nil

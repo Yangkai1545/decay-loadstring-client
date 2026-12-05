@@ -62,10 +62,12 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 
 **Loot (แท็บใหม่)**
 - Loot ESP แยกจาก resource: กล่อง/ถัง/supply drop + ของที่ตกอยู่บนพื้น (อ่าน `ItemName/Amount` จากโมเดลใน Workspace)
-- **Pick an item to find**: slot grid ของไอเทมทุกอย่างที่อยู่ใน loot table — คลิกเพื่อ track
-- Containers nearby: แสดงเฉพาะชนิดที่ loot table มีไอเทมที่ track; คลิกเพื่อดู **loot table** (item/โอกาส/จำนวน) พร้อมไฮไลต์ไอเทมที่ track
+- **Pick items to find (multi-select)**: slot grid ของไอเทมทุกอย่างที่อยู่ใน loot table — คลิกเลือกได้หลายไอเทมพร้อมกัน, มีปุ่ม Clear
+- Containers nearby: แสดงเฉพาะชนิดที่ loot table มีไอเทมที่เลือก (อย่างน้อย 1), คลิกเพื่อดู **loot table** (item/โอกาส/จำนวน) พร้อมไฮไลต์ไอเทมที่เลือก
 
 **Raid (แท็บใหม่)**
+- **Raid ESP (all storage / loot in map)**: highlight **ทุกกล่อง/ถัง/storage/dropped item ทั้งแมพ** (ไม่จำกัดฐาน) — label บอกชื่อ, จำนวน slot, จำนวนของที่รู้, `★` เมื่อตรงไอเทมที่เลือก
+- **Items to find (multi-select)**: เลือกได้หลายไอเทม (รวมของที่เคยเปิดใน storage) ใช้ร่วมกับ Loot/Raid ESP
 - เลือก **Base Claim** ที่จะ raid จากรายการ (ระยะ + วัสดุโดยย่อ)
 - Base claim contents: Health, จำนวนโครงสร้างแยกวัสดุ (Wood/Stone/Metal/HQM), upkeep left/day, security, TC range, turrets/traps/doors, **raid cost รวม (C4/Rockets/Dynamite)** และสถานะ decaying
 - Storage boxes ใน TC: Wooden Crate / Furnace / Large Furnace / Campfire / Sleeping Bag / Base Claim ฯลฯ
@@ -167,7 +169,7 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tests\run_gamedata_test.ps1   # 98 checks
-powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 138 checks (mock datamodel)
+powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 146 checks (mock datamodel)
 powershell -ExecutionPolicy Bypass -File tests\run_feed_test.ps1       # 44 checks
 ```
 
