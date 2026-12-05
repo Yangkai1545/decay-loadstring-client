@@ -94,14 +94,75 @@ check("rotation: header kept", rotated:sub(1, 14) == "#decayfeed v1\n", rotated:
 check("rotation: new line kept", rotated:find("after rotation", 1, true) ~= nil)
 check("rotation: newest kept", rotated:find("row 40", 1, true) ~= nil)
 
--- 10. no filesystem -----------------------------------------------------
+-- 10. dataset locator (where the client reads dump data from) ---------
+check("locate: nothing yet", Feed.locate(true) == nil, Feed.dataStatusText())
+
+mkdir("C:/decay/decay-dump/tree")
+mkdir("C:/decay/decay-dump/scripts")
+mkfile("C:/decay/decay-dump/INDEX.md", "# index\n")
+mkfile("C:/decay/decay-dump/REMOTES.md", "# remotes\n")
+mkfile("C:/decay/decay-dump/NAMES.md", "# names\n")
+mkfile("C:/decay/decay-dump/tree/Workspace.md", "tree\n")
+mkfile(
+	"C:/decay/decay-dump/GAME.md",
+	"# Game / Dump Info\n\n- **Place:** 97393041934796 (Ugc)\n- **Captured:** 2026-12-06 00:25:21\n"
+)
+
+local found = Feed.locate(true)
+check("locate: finds dataset", found ~= nil and found.kind == "dataset", found and found.root)
+check("locate: absolute workspace path", found ~= nil and found.root == "C:/decay/decay-dump", found and found.root)
+check("locate: place parsed", found ~= nil and found.place == "97393041934796 (Ugc)", found and found.place)
+check("locate: place matches game.PlaceId", found ~= nil and found.placeMatch == true, found and found.placeMatch)
+check("locate: tree + scripts seen", found ~= nil and found.has.tree == true and found.has.scripts == true)
+check("locate: captured parsed", found ~= nil and found.captured == "2026-12-06 00:25:21", found and found.captured)
+check("readData: reads relative to root", Feed.readData("INDEX.md") == "# index\n")
+check(
+	"status: root + place ok + files",
+	Feed.dataStatusText():find("place 97393041934796 (Ugc) ok", 1, true) ~= nil
+		and Feed.dataStatusText():find("INDEX.md", 1, true) ~= nil,
+	Feed.dataStatusText()
+)
+
+game.PlaceId = 111
+check("locate: place mismatch flagged", Feed.locate(true).placeMatch == false, Feed.locate(true).placeMatch)
+game.PlaceId = 97393041934796
+
+mkdir("custom/data")
+mkfile("custom/data/INDEX.md", "# custom\n")
+GENV.DECAY_DATA_ROOT = "custom/data"
+local overridden = Feed.locate(true)
+check("locate: getgenv override wins", overridden ~= nil and overridden.root == "custom/data", overridden and overridden.root)
+GENV.DECAY_DATA_ROOT = nil
+
+mkdir("solara_dump/run_20261205_120000")
+mkfile("solara_dump/run_20261205_120000/_SUMMARY.md", "- **Place:** 97393041934796\n")
+mkdir("solara_dump/run_20261206_001915")
+mkfile(
+	"solara_dump/run_20261206_001915/_SUMMARY.md",
+	"- **Place:** 97393041934796\n- **Finished:** 2026-12-06 00:25\n"
+)
+local roots = Feed.dataRoots()
+check(
+	"roots: newest solara run in the ladder",
+	roots[#roots - 1] == "solara_dump/run_20261206_001915",
+	table.concat(roots, " | ")
+)
+local runInfo = Feed.probe("solara_dump/run_20261206_001915")
+check("probe: raw run kind", runInfo ~= nil and runInfo.kind == "run", runInfo and runInfo.kind)
+check("datasets: lists every found root", #Feed.datasets() == 2, #Feed.datasets())
+
+-- 11. no filesystem -----------------------------------------------------
 writefile = nil
 readfile = nil
 appendfile = nil
+isfile = nil
+isfolder = nil
+listfiles = nil
 check("nofs: hasFS false", Feed.hasFS() == false)
 local memory = Feed.publish("remotespy", { kind = "scripts", summary = "no fs", at = 1765000800 })
 check("nofs: publish still works", memory ~= nil and Feed.count() > 0, Feed.count())
 check("nofs: status says memory", Feed.statusText():find("memory", 1, true) ~= nil, Feed.statusText())
+check("nofs: locate returns nil", Feed.locate(true) == nil, Feed.dataStatusText())
 
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then

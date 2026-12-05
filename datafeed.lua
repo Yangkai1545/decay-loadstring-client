@@ -251,6 +251,9 @@ function Feed.rescan()
 		end
 	end
 	if added > 0 then
+		if type(Feed.invalidateLocated) == "function" then
+			Feed.invalidateLocated()
+		end
 		fire(newest)
 	end
 	return added
@@ -348,6 +351,244 @@ function Feed.rows(limit)
 		}
 	end
 	return rows
+end
+
+---------------------------------------------------------------------------
+-- dataset locator: "ข้อมูลดัมป์อยู่ที่ไหน" -- where the client reads dump data
+---------------------------------------------------------------------------
+-- The client can only read paths the executor lets it read: paths relative to
+-- its workspace folder, plus absolute paths on some executors. So it searches
+-- a fixed ladder instead of guessing:
+--
+--   1. getgenv().DECAY_DATA_ROOT  (string or array) -- your explicit answer
+--   2. C:/decay/decay-dump        -- this workspace on the same PC (absolute)
+--   3. decay-dump                -- dataset copied into the executor workspace
+--   4. solara_dump/run_<newest>  -- raw dumper output in the workspace
+--   5. decayfeed                 -- feed only, no game data
+--
+-- A folder counts as a dataset when it has INDEX.md / INDEX.json / REMOTES.md /
+-- NAMES.md / GAME.md; a raw run when it has _SUMMARY.md or _MANIFEST.tsv.
+
+local DATASET_FILES = { "INDEX.md", "INDEX.json", "REMOTES.md", "NAMES.md", "GAME.md" }
+local RUN_FILES = { "_SUMMARY.md", "_MANIFEST.tsv" }
+local SUB_FOLDERS = { "scripts", "tree" }
+
+local located = nil
+
+local function joinPath(root, name)
+	if root:sub(-1) == "/" or root:sub(-1) == "\\" then
+		return root .. name
+	end
+	return root .. "/" .. name
+end
+
+local function pathIsFile(path)
+	if type(isfile) == "function" then
+		local ok, value = pcall(isfile, path)
+		if ok and type(value) == "boolean" then
+			return value
+		end
+	end
+	return readText(path) ~= nil
+end
+
+local function pathIsFolder(path)
+	if type(isfolder) ~= "function" then
+		return false
+	end
+	local ok, value = pcall(isfolder, path)
+	return ok and value == true
+end
+
+local function newestRunDir()
+	if type(listfiles) ~= "function" or not pathIsFolder("solara_dump") then
+		return nil
+	end
+	local ok, entries = pcall(listfiles, "solara_dump")
+	if not ok or type(entries) ~= "table" then
+		return nil
+	end
+	local best = nil
+	for _, entry in ipairs(entries) do
+		local name = tostring(entry):gsub(".*[/\\]", "")
+		if name:sub(1, 4) == "run_" and (best == nil or name > best) then
+			best = name
+		end
+	end
+	return best and joinPath("solara_dump", best) or nil
+end
+
+function Feed.dataRoots()
+	local roots = {}
+	local scope = (type(getgenv) == "function" and getgenv()) or _G
+	local override = scope and scope.DECAY_DATA_ROOT
+	if type(override) == "string" and override ~= "" then
+		roots[#roots + 1] = override
+	elseif type(override) == "table" then
+		for _, entry in ipairs(override) do
+			if type(entry) == "string" and entry ~= "" then
+				roots[#roots + 1] = entry
+			end
+		end
+	end
+	roots[#roots + 1] = "C:/decay/decay-dump"
+	roots[#roots + 1] = "decay-dump"
+	local run = newestRunDir()
+	if run then
+		roots[#roots + 1] = run
+	end
+	roots[#roots + 1] = "decayfeed"
+	return roots
+end
+
+local function headOf(path, maxBytes)
+	local text = readText(path)
+	if type(text) == "string" and maxBytes and #text > maxBytes then
+		return text:sub(1, maxBytes)
+	end
+	return text
+end
+
+local function parseField(text, label)
+	if type(text) ~= "string" then
+		return nil
+	end
+	return text:match("%*%*" .. label .. ":%*%* ([^\r\n]+)")
+end
+
+function Feed.probe(root)
+	if type(root) ~= "string" or root == "" then
+		return nil, "empty root"
+	end
+	if type(isfolder) == "function" then
+		local ok, isDir = pcall(isfolder, root)
+		if ok and isDir == false then
+			return nil, "not a folder"
+		end
+	end
+	local info = {
+		root = root,
+		kind = nil,
+		has = {},
+		missing = {},
+	}
+	for _, name in ipairs(DATASET_FILES) do
+		if pathIsFile(joinPath(root, name)) then
+			info.has[name] = true
+			info.kind = "dataset"
+		else
+			info.missing[#info.missing + 1] = name
+		end
+	end
+	for _, name in ipairs(RUN_FILES) do
+		if pathIsFile(joinPath(root, name)) then
+			info.has[name] = true
+			info.kind = info.kind or "run"
+		else
+			info.missing[#info.missing + 1] = name
+		end
+	end
+	if info.kind == nil then
+		return nil, "no dataset or run files"
+	end
+	for _, name in ipairs(SUB_FOLDERS) do
+		if pathIsFolder(joinPath(root, name)) then
+			info.has[name] = true
+		end
+	end
+
+	local gameText = headOf(joinPath(root, "GAME.md"), 4096)
+	local summary = gameText or headOf(joinPath(root, "_SUMMARY.md"), 4096)
+	info.place = parseField(summary, "Place")
+	info.captured = parseField(summary, "Captured") or parseField(summary, "Finished")
+	info.place = info.place and (info.place:gsub("%s+$", "")) or nil
+	info.captured = info.captured and (info.captured:gsub("%s+$", "")) or nil
+
+	local currentPlace = nil
+	local okGame, placeId = pcall(function()
+		return game ~= nil and game.PlaceId
+	end)	if okGame and placeId ~= nil then
+		currentPlace = tostring(placeId)
+	end
+	info.currentPlace = currentPlace
+	info.placeMatch = nil
+	if info.place ~= nil and currentPlace ~= nil then
+		info.placeMatch = info.place:match("^%d+") == currentPlace
+	end
+	return info
+end
+
+function Feed.datasets()
+	local found = {}
+	for _, root in ipairs(Feed.dataRoots()) do
+		local ok, info = pcall(Feed.probe, root)
+		if ok and info then
+			found[#found + 1] = info
+		end
+	end
+	return found
+end
+
+function Feed.locate(force)
+	if located ~= nil and not force then
+		return located
+	end
+	located = nil
+	for _, root in ipairs(Feed.dataRoots()) do
+		local ok, info = pcall(Feed.probe, root)
+		if ok and info then
+			located = info
+			break
+		end
+	end
+	return located
+end
+
+function Feed.invalidateLocated()
+	located = nil
+end
+
+function Feed.readData(relative)
+	local info = Feed.locate()
+	if info == nil then
+		return nil
+	end
+	return readText(joinPath(info.root, relative))
+end
+
+function Feed.dataStatusText()
+	local info = Feed.locate()
+	if info == nil then
+		local scope = (type(getgenv) == "function" and getgenv()) or _G
+		local hint = scope and scope.DECAY_DATA_ROOT
+		if type(hint) == "string" and hint ~= "" then
+			return "not found at " .. hint
+		end
+		return "not found (put decay-dump/ in the executor workspace, or set getgenv().DECAY_DATA_ROOT)"
+	end
+	local parts = { info.root, info.kind == "dataset" and "dataset" or "raw run" }
+	if info.place then
+		if info.placeMatch == true then
+			parts[#parts + 1] = "place " .. info.place .. " ok"
+		elseif info.placeMatch == false then
+			parts[#parts + 1] = "place " .. info.place .. " MISMATCH"
+		else
+			parts[#parts + 1] = "place " .. info.place
+		end
+	end
+	if info.captured then
+		parts[#parts + 1] = info.captured
+	end
+	local files = {}
+	for _, name in ipairs({ "INDEX.md", "REMOTES.md", "NAMES.md", "tree", "scripts" }) do
+		if info.has[name] then
+			files[#files + 1] = name
+		end
+	end
+	if #files > 0 then
+		parts[#parts + 1] = table.concat(files, "+")
+	end
+	return table.concat(parts, " · ")
 end
 
 ---------------------------------------------------------------------------

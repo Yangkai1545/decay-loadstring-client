@@ -111,3 +111,23 @@ The client is also the consumer of the workspace dump bus, so a dump finished by
 - also watches its own `decayfeed/index.tsv` every 5 s, so a dump made in an earlier session (or by a PC tool) is reported on the next boot
 - without `writefile` the bus still runs in memory for the current session
 - test: `powershell -File tests\run_feed_test.ps1` (29 checks, luau CLI, no Roblox needed)
+### Where the data comes from
+
+`datafeed.lua` also answers "where is the dump data". `Feed.locate()` walks a
+fixed ladder and the Utility tab shows the winner on the **Data:** line
+(path, place match, and which files are readable):
+
+1. `getgenv().DECAY_DATA_ROOT` (string or array) — your explicit answer
+2. `C:/decay/decay-dump` — absolute, only on executors that allow it
+3. `decay-dump` — dataset copied/junctioned into the executor workspace
+4. `solara_dump/run_<newest>` — raw dumper output in the workspace
+5. nothing found -> the card says `not found` and a notice explains what to do
+
+Read files through the resolved root: `Feed.readData("INDEX.md")`,
+`Feed.readData("NAMES.md")`, `Feed.readData("tree/Workspace.md")`.
+
+To point the client at this repo's dataset without copying 6 MB:
+
+```powershell
+powershell -File C:\decay\tools\link_dataset.ps1 -Workspace "<executor workspace>"
+```

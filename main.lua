@@ -1607,6 +1607,10 @@ local feedStatusLabel = utility:AddLabel({
 	Text = "Dump feed: ...",
 })
 local feedList = utility:AddList({ Title = "Dump feed (newest first)", MaxRows = 8 })
+local feedDataLabel = utility:AddLabel({
+	Name = "DataStatus",
+	Text = "Data: ...",
+})
 
 local function refreshFeed()
 	if feed == nil then
@@ -1615,6 +1619,9 @@ local function refreshFeed()
 	pcall(function()
 		feedStatusLabel.Set("Dump feed: " .. tostring(feed.statusText()))
 		feedList.SetRows(feed.rows(8))
+		if type(feed.dataStatusText) == "function" then
+			feedDataLabel.Set("Data: " .. tostring(feed.dataStatusText()))
+		end
 	end)
 end
 
@@ -1633,6 +1640,9 @@ else
 		local newest = unseen[1]
 		showFeedNotice(string.format("มี dump ใหม่ %d รายการ · %s: %s", #unseen, newest.source, newest.summary))
 	end
+	if type(feed.locate) == "function" and feed.locate() == nil then
+		showFeedNotice("ยังไม่มีข้อมูลดัมป์ — วางโฟลเดอร์ decay-dump ไว้ใน workspace ของ executor หรือตั้ง getgenv().DECAY_DATA_ROOT")
+	end
 	if type(feed.onChanged) == "function" then
 		feedHandle = feed.onChanged(function(entry)
 			refreshFeed()
@@ -1650,6 +1660,19 @@ utility:AddButton({
 			pcall(feed.rescan)
 		end
 		refreshFeed()
+	end,
+})
+
+utility:AddButton({
+	Name = "Locate dump data",
+	Callback = function()
+		if feed and type(feed.locate) == "function" then
+			pcall(feed.locate, true)
+		end
+		refreshFeed()
+		if feed and type(feed.dataStatusText) == "function" then
+			showFeedNotice("ข้อมูล: " .. tostring(feed.dataStatusText()))
+		end
 	end,
 })
 
