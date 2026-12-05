@@ -669,6 +669,7 @@ local ItemData = {
 			},
 		},
 		["Semi-Automatic Pistol"] = { Type = "Gun", Damage = 20, MaxStack = 1, MaxAmmo = 12 },
+		MP5 = { Type = "Gun", Damage = 15, MaxAmmo = 30 },
 	},
 	TechTree1 = {
 		{ Name = "Weapons / PvP", Items = { "Dynamite", "Rocket" } },
@@ -719,6 +720,21 @@ c4Part.Size = Vector3.new(1, 1, 1)
 c4Part.Position = Vector3.new(0, 0, 0)
 c4Part.Parent = c4Model
 c4Model.Parent = replicationTools
+
+local function addToolModel(name)
+	local model = Instance.new("Tool")
+	model.Name = name
+	local part = Instance.new("Part")
+	part.Name = "Handle"
+	part.Size = Vector3.new(2, 1, 1)
+	part.Position = Vector3.new(0, 0, 0)
+	part.Parent = model
+	model.Parent = replicationTools
+	return model
+end
+
+addToolModel("MP5")
+addToolModel("Dynamite")
 
 -- workspace --------------------------------------------------------------------
 local Workspace = Instance.new("Folder")

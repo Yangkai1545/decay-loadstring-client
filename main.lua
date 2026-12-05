@@ -835,7 +835,7 @@ local function clearAllHeldModels()
 	end
 end
 
-local function buildHeldModel(player, tool)
+local function buildHeldModel(player, tool, labelText)
 	clearHeldModel(player)
 	if not state.heldItemESP or tool == nil then
 		return
@@ -927,7 +927,7 @@ local function buildHeldModel(player, tool)
 	label.TextSize = 11
 	label.TextColor3 = ESP_COLORS.loot
 	label.TextTruncate = Enum.TextTruncate.AtEnd
-	label.Text = tostring(tool.Name)
+	label.Text = tostring(labelText or tool.Name)
 	label.Parent = bill
 
 	local stroke = Instance.new("UIStroke")
@@ -937,7 +937,7 @@ local function buildHeldModel(player, tool)
 	stroke.Parent = label
 
 	bill.Parent = head
-	heldModels[player] = { billboard = bill, tool = tool, head = head }
+	heldModels[player] = { billboard = bill, tool = tool, head = head, label = labelText }
 end
 
 local function reconcileHeldModels()
@@ -959,13 +959,26 @@ local function reconcileHeldModels()
 			local alive, character = isAlive(player)
 			local head = character and character:FindFirstChild("Head")
 			local tool = equippedTool(player)
+			local labelText = tool and tool.Name or nil
+			if tool == nil and GameData and GameData.detectItems then
+				local ok, detected = pcall(GameData.detectItems, player)
+				if ok then
+					for _, entry in ipairs(detected) do
+						if entry.Model and entry.Source ~= "research" then
+							tool = entry.Model
+							labelText = entry.Name .. " (" .. tostring(entry.Source) .. ")"
+							break
+						end
+					end
+				end
+			end
 			if alive and head and tool then
 				local distance = math.huge
 				local root = character:FindFirstChild("HumanoidRootPart")
 				if origin and root then
 					distance = (root.Position - origin).Magnitude
 				end
-				table.insert(candidates, { Player = player, Tool = tool, Head = head, Distance = distance })
+				table.insert(candidates, { Player = player, Tool = tool, Head = head, Distance = distance, Label = labelText })
 			end
 		end
 	end
@@ -982,9 +995,10 @@ local function reconcileHeldModels()
 			current == nil
 			or current.tool ~= entry.Tool
 			or current.head ~= entry.Head
+			or current.label ~= entry.Label
 			or current.billboard.Parent == nil
 		then
-			buildHeldModel(entry.Player, entry.Tool)
+			buildHeldModel(entry.Player, entry.Tool, entry.Label)
 		end
 	end
 
@@ -1014,15 +1028,9 @@ local function playerItemsRows()
 			local right = "no data"
 			local color = nil
 			if loadout ~= nil then
-				right = loadout.Equipped or "no item"
+				right = (loadout.Equipped or "no item") .. " · " .. #loadout.Items .. " items"
 				if loadout.Equipped ~= nil then
 					color = ESP_COLORS.loot
-				end
-				if #loadout.Crafting > 0 then
-					right ..= " · craft " .. #loadout.Crafting
-				end
-				if #loadout.Blueprints > 0 then
-					right ..= " · " .. #loadout.Blueprints .. "bp"
 				end
 			end
 			table.insert(rows, {
@@ -1058,6 +1066,14 @@ local function loadoutDetailRows(loadout)
 		table.insert(rows, { Left = "Crafting", Right = table.concat(loadout.Crafting, ", ") })
 	else
 		table.insert(rows, { Left = "Crafting", Right = "-" })
+	end
+	table.insert(rows, {
+		Left = "Detected",
+		Right = #loadout.Items > 0 and (#loadout.Items .. " weapons/explosives") or "-",
+	})
+	for index = 1, math.min(#loadout.Items, 6) do
+		local entry = loadout.Items[index]
+		table.insert(rows, { Left = "• " .. entry.Name, Right = entry.Source, RightColor = entry.Model and ESP_COLORS.loot or nil })
 	end
 	table.insert(rows, {
 		Left = "Researched",
@@ -2034,19 +2050,65 @@ intel:AddButton({
 })
 
 local itemPreview = intel:AddModelView({ Title = "Player item model", Size = 170 })
-local itemDetail = intel:AddList({ Title = "Item intel", MaxRows = 12 })
+local itemDetail = intel:AddList({ Title = "Item intel", MaxRows = 14 })
+local selectedPlayer = nil
+local itemModelsList = intel:AddList({
+	Title = "Detected items (click a row)",
+	MaxRows = 12,
+	OnClick = function(row)
+		local entry = row and row.Data
+		if entry == nil then
+			return
+		end
+		itemPreview:SetModel(entry.Model)
+		local source = entry.Source and (" (" .. entry.Source .. ")") or ""
+		itemPreview:SetLabel(((selectedPlayer and selectedPlayer.Name) or "?") .. " · " .. entry.Name .. source)
+	end,
+})
 local itemList
 local function selectPlayerItem(row)
 	local player = row and row.Data
 	if player == nil then
 		return
 	end
+	selectedPlayer = player
 	local loadout = playerLoadout(player)
 	local tool = loadout and loadout.EquippedTool or equippedTool(player)
+	if tool == nil and loadout and loadout.Items then
+		for _, entry in ipairs(loadout.Items) do
+			if entry.Model and entry.Source ~= "research" then
+				tool = entry.Model
+				break
+			end
+		end
+		if tool == nil then
+			for _, entry in ipairs(loadout.Items) do
+				if entry.Model then
+					tool = entry.Model
+					break
+				end
+			end
+		end
+	end
 	itemPreview:SetModel(tool)
-	local labelText = player.Name .. " · " .. ((loadout and loadout.Equipped) or "no held item")
-	itemPreview:SetLabel(labelText)
+	itemPreview:SetLabel(player.Name .. " · " .. ((loadout and loadout.Equipped) or "detected item"))
 	itemDetail.SetRows(loadoutDetailRows(loadout))
+
+	local modelRows = {}
+	if loadout then
+		for _, entry in ipairs(loadout.Items) do
+			table.insert(modelRows, {
+				Left = entry.Name,
+				Right = entry.Source,
+				Data = entry,
+				RightColor = entry.Model and ESP_COLORS.loot or nil,
+			})
+		end
+	end
+	if #modelRows == 0 then
+		table.insert(modelRows, { Left = "no detected weapons / explosives", Right = "-" })
+	end
+	itemModelsList.SetRows(modelRows)
 end
 itemList = intel:AddList({ Title = "Player items (click a row)", MaxRows = 12, OnClick = selectPlayerItem })
 intel:AddToggle({
@@ -2058,6 +2120,7 @@ intel:AddToggle({
 		else
 			itemList.SetRows({})
 			itemDetail.SetRows({})
+			itemModelsList.SetRows({})
 			itemPreview:Clear()
 		end
 	end,
@@ -2071,7 +2134,7 @@ intel:AddButton({
 intel:AddLabel({
 	Name = "ItemIntelNote",
 	Muted = true,
-	Text = "inventory เต็มไม่ถูก replicate — แสดง equipped + crafting + research",
+	Text = "ตรวจได้: equipped + skins + research + crafting (กระเป๋าไม่ถูก replicate)",
 })
 
 -- World ----------------------------------------------------------------------

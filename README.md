@@ -39,7 +39,8 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 - Players HUD (ชื่อ, T#/solo, ระยะ, DOWN, จำนวน blueprint)
 - Survival HUD (Health, Hunger, Water, Bleeding, PlayTime, Strikes)
 - Trackers (Supply Drop, Heli Crash, **Patrol Heli สด + heading**, Locked Crate + timer/ตำแหน่ง)
-- **Player items**: การ์ด 3D preview ไอเทมที่ผู้เล่นถือ + ตาราง equipped / crafting queue / researched blueprints / skins (คลิกแถวเพื่อดูโมเดล)
+- **Player items**: การ์ด 3D preview + ตาราง **Detected items** (ไอเทมที่ตรวจได้ของผู้เล่นนั้น: ถืออยู่ / สกินที่มี / กำลังคราฟ / วิจัยแล้ว) — คลิกไอเทมเพื่อดูโมเดล 3D
+- **Held item model (world)**: ถ้าไม่ถืออะไร จะ fallback ไปโมเดลไอเทมที่ตรวจได้ (สกิน/กำลังคราฟ) พร้อม label บอก source
 - Nearest Base scan 2.0: owner/auth, **Health / TC range / upkeep left / upkeep rate / structures แยกวัสดุ / auto turret (TurretState) / traps / doors locked / decaying**
 
 **World**
@@ -130,13 +131,13 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 - `ItemData`/`LootSettings` ถูก `require` แบบ lazy เมื่อกด **Load item / loot data** ครั้งแรก และ cache ไว้ — ไม่มีการยิง remote ของเกม (module ใช้ cache เดียวกับที่เกมโหลดตอน boot)
 - ถ้าโมดูลโหลดไม่ได้ การ์ดจะขึ้น `ItemData unavailable` แต่ฟีเจอร์อื่นยังทำงาน
 - **ข้อจำกัด**: ตาราง HP 5 ค่าอยู่ในโค้ด (mirror จาก `Structures`) — ถ้าเกมอัปเดตค่านี้ต้องแก้ตาม; Inventory อ่านได้เฉพาะของที่ถืออยู่ (ไม่รวม storage ที่ไม่ได้เปิด)
-- **Inventory ของผู้เล่นอื่นไม่ถูก replicate** — ฟีเจอร์ Player items แสดงเท่าที่ client รู้จริง: ไอเทมที่ถืออยู่ (`ReplicatingTool`), คิวคราฟ (`CraftingQueue`), วิจัยแล้ว (`Blueprints`), สกินที่มี (`Skins`) และโมเดล 3D ของไอเทมที่ถือ (จาก `Replication.Tools`)
+- **Inventory ของผู้เล่นอื่นไม่ถูก replicate** — ฟีเจอร์ Player items จึงรวมทุกอย่างที่ client พิสูจน์ได้: equipped (`ReplicatingTool`), `Using`/`DamagedBy`, คิวคราฟ (`CraftingQueue`), สกินที่มี (`Skins`), วิจัยแล้ว (`Blueprints`) แล้วโชว์เป็นโมเดล 3D จาก `Replication.Tools` / `GunSystem.Models` / `ToolSystem.Tools`; กระเป๋าจริงที่ไม่ได้ถือจะไม่ปรากฏ
 
 ### Tests
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tests\run_gamedata_test.ps1   # 98 checks
-powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 83 checks (mock datamodel)
+powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 87 checks (mock datamodel)
 powershell -ExecutionPolicy Bypass -File tests\run_feed_test.ps1       # 44 checks
 ```
 

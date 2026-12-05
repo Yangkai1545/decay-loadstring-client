@@ -240,6 +240,26 @@ local detailRowsHeader = findByText("Item intel")
 check(detailRowsHeader ~= nil, "item intel list exists")
 check(rowCount(detailRowsHeader.Parent) > 0, "item intel rows rendered")
 
+local detectedHeader = findByText("Detected items (click a row)")
+check(detectedHeader ~= nil, "detected items list exists")
+local detectedCard = detectedHeader.Parent
+check(rowCount(detectedCard) >= 2, "detected items include skin/crafting/held items")
+
+local dynamiteHit = nil
+for _, instance in ipairs(detectedCard:GetDescendants()) do
+	if instance.Name == "Hit" then
+		local row = instance.Parent
+		for _, child in ipairs(row:GetChildren()) do
+			if child.ClassName == "TextLabel" and child.Text == "Dynamite" then
+				dynamiteHit = instance
+			end
+		end
+	end
+end
+check(dynamiteHit ~= nil, "detected Dynamite row exists")
+dynamiteHit.Activated:Fire()
+check(string.find(modelLabel.Text, "Dynamite", 1, true) ~= nil, "clicking detected item shows its model")
+
 -- respawn + join recovery ---------------------------------------------------------
 fireButton("Player ESP")
 local newCharacter = makeCharacter("Enemy", Vector3.new(60, 0, 60))

@@ -608,6 +608,7 @@ function GameData.playerLoadout(player)
 		Blueprints = {},
 		Skins = {},
 		Using = nil,
+		Items = {},
 	}
 	if player == nil then
 		return out
@@ -670,6 +671,156 @@ function GameData.playerLoadout(player)
 	local using = player:FindFirstChild("Using")
 	if using and using:IsA("ValueBase") then
 		out.Using = tostring(using.Value)
+	end
+
+	out.Items = GameData.detectItems(player)
+	return out
+end
+
+-- Resolve a 3D model for an item without cloning it.
+function GameData.itemModel(name, skin)
+	if type(name) ~= "string" or name == "" then
+		return nil
+	end
+	local replicated = service("ReplicatedStorage")
+	if replicated == nil then
+		return nil
+	end
+	local replication = replicated:FindFirstChild("Replication")
+	if replication then
+		local skins = replication:FindFirstChild("SkinTemplates")
+		if skin ~= nil and skins then
+			local weapon = skins:FindFirstChild(name)
+			local skinTool = weapon and weapon:FindFirstChild(skin)
+			if skinTool then
+				return skinTool
+			end
+		end
+		local tools = replication:FindFirstChild("Tools")
+		local model = tools and tools:FindFirstChild(name)
+		if model then
+			return model
+		end
+	end
+	local gunSystem = replicated:FindFirstChild("GunSystem")
+	local gunModels = gunSystem and gunSystem:FindFirstChild("Models")
+	local gunModel = gunModels and gunModels:FindFirstChild(name)
+	if gunModel then
+		return gunModel
+	end
+	local toolSystem = replicated:FindFirstChild("ToolSystem")
+	local toolFolder = toolSystem and toolSystem:FindFirstChild("Tools")
+	local toolModel = toolFolder and toolFolder:FindFirstChild(name)
+	if toolModel then
+		return toolModel
+	end
+	return nil
+end
+
+local function isWeaponName(name, items)
+	local item = items and items[name]
+	if item == nil then
+		return false
+	end
+	if item.Type == "Gun" or item.Type == "Tool" then
+		return true
+	end
+	if item.ExplosionDamage ~= nil then
+		return true
+	end
+	if item.Type == "Ammo" and item.AmmoFor == "Rocket" then
+		return true
+	end
+	return false
+end
+
+-- Everything the client can prove this player has or researched, as item names:
+--   held tool, Using/DamagedBy strings, crafting queue, owned skin weapons,
+--   researched blueprints. Each entry carries a model when the game has one.
+function GameData.detectItems(player)
+	local out = {}
+	local seen = {}
+	local items = GameData.items()
+	if player == nil then
+		return out
+	end
+
+	local function add(name, source)
+		if type(name) ~= "string" or name == "" or seen[name] then
+			return
+		end
+		if not isWeaponName(name, items) and not (items == nil) then
+			return
+		end
+		local model = GameData.itemModel(name)
+		if model == nil and items == nil then
+			return
+		end
+		seen[name] = true
+		table.insert(out, {
+			Name = name,
+			Source = source,
+			Item = items and items[name] or nil,
+			Model = model,
+		})
+	end
+
+	local settings = player:FindFirstChild("ServerSettings")
+	local replicating = settings and settings:FindFirstChild("ReplicatingTool")
+	if replicating and replicating:IsA("ObjectValue") then
+		local tool = replicating.Value
+		if tool ~= nil then
+			local skin = tool:FindFirstChild("Skin")
+			local skinValue = skin and skin:IsA("ValueBase") and type(skin.Value) == "string" and skin.Value or nil
+			local name = tool.Name
+			local model = GameData.itemModel(name, skinValue)
+			if model ~= nil and not seen[name] then
+				seen[name] = true
+				table.insert(out, {
+					Name = name,
+					Source = "held",
+					Item = items and items[name] or nil,
+					Model = model,
+				})
+			end
+		end
+	end
+
+	local using = player:FindFirstChild("Using")
+	if using and using:IsA("ValueBase") and type(using.Value) == "string" then
+		add(using.Value, "using")
+	end
+	local damagedBy = player:FindFirstChild("DamagedBy")
+	if damagedBy and damagedBy:IsA("ValueBase") and type(damagedBy.Value) == "string" then
+		add(damagedBy.Value, "damaged")
+	end
+
+	local queue = player:FindFirstChild("CraftingQueue")
+	local queueItems = queue and queue:FindFirstChild("Items")
+	if queueItems then
+		for _, child in ipairs(queueItems:GetChildren()) do
+			local name = nil
+			if child:IsA("ValueBase") and type(child.Value) == "string" then
+				name = child.Value
+			elseif child:FindFirstChild("ItemName") then
+				name = tostring(child.ItemName.Value)
+			end
+			add(name, "crafting")
+		end
+	end
+
+	local skins = player:FindFirstChild("Skins")
+	if skins then
+		for _, child in ipairs(skins:GetChildren()) do
+			add(child.Name, "skin")
+		end
+	end
+
+	local blueprints = player:FindFirstChild("Blueprints")
+	if blueprints then
+		for _, child in ipairs(blueprints:GetChildren()) do
+			add(child.Name, "research")
+		end
 	end
 
 	return out
