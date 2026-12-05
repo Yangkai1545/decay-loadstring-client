@@ -263,6 +263,32 @@ local heldCount = countIn(Workspace, function(instance)
 end)
 check(heldCount >= 1, "held model rebuilt after respawn")
 
+-- fullbright persistence ---------------------------------------------------------
+local atmosphere = Instance.new("Atmosphere")
+atmosphere.Name = "Atmosphere"
+atmosphere.Density = 0.4
+atmosphere.Parent = Lighting
+Lighting.Brightness = 1
+
+fireButton("Fullbright (persistent, removes atmosphere)")
+check(atmosphere.Parent == nil, "fullbright removes Atmosphere")
+check(Lighting.Brightness == 3, "fullbright sets Brightness 3")
+check(Lighting.GlobalShadows == false, "fullbright disables shadows")
+
+Lighting.Brightness = 1
+Lighting:GetPropertyChangedSignal("Brightness"):Fire()
+check(Lighting.Brightness == 3, "fullbright re-applies after game change")
+
+local newAtmosphere = Instance.new("Atmosphere")
+newAtmosphere.Name = "Atmosphere2"
+newAtmosphere.Parent = Lighting
+Lighting.ChildAdded:Fire(newAtmosphere)
+check(newAtmosphere.Parent == nil, "fullbright removes a newly added Atmosphere")
+
+fireButton("Fullbright (persistent, removes atmosphere)")
+check(atmosphere.Parent == Lighting, "fullbright restores the original Atmosphere")
+check(Lighting.Brightness == 1, "fullbright restores Brightness")
+
 -- toast + unload -----------------------------------------------------------------
 client.Window:Notify({ Title = "test", Text = "toast" })
 RunService.Heartbeat:Fire(0.6)

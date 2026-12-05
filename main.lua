@@ -476,31 +476,155 @@ local function buildObjectEsp(category, color)
 end
 
 -- fullbright ----------------------------------------------------------------
-local lightingBackup = nil
+-- The game's TimeChanger (Players/0268_TimeChanger.luau) tweens Brightness /
+-- Ambient / OutdoorAmbient / FogColor and Atmosphere.Density over 10 s and keeps
+-- setting ClockTime from the network Time value, so a one-shot write never
+-- sticks. This keeps fullbright enforced instead:
+--   * remove every Atmosphere (the game keeps a reference and tweens it, so a
+--     parentless instance costs nothing visually)
+--   * disable PlayerScripts.TimeChanger while fullbright is on
+--   * re-apply on any Lighting property change and on a 0.5 s loop
+local fullbright = {
+	enabled = false,
+	applying = false,
+	token = 0,
+	backup = nil,
+	connections = {},
+}
+
+local FULLBRIGHT_PROPS = {
+	"Brightness",
+	"Ambient",
+	"OutdoorAmbient",
+	"FogEnd",
+	"FogStart",
+	"FogColor",
+	"ClockTime",
+	"GlobalShadows",
+	"EnvironmentDiffuseScale",
+	"EnvironmentSpecularScale",
+	"ExposureCompensation",
+}
+
+local function applyFullbright()
+	if not fullbright.enabled or fullbright.applying then
+		return
+	end
+	fullbright.applying = true
+
+	pcall(function()
+		Lighting.Brightness = 3
+		Lighting.Ambient = Color3.new(1, 1, 1)
+		Lighting.OutdoorAmbient = Color3.new(1, 1, 1)
+		Lighting.FogStart = 0
+		Lighting.FogEnd = 100000
+		Lighting.FogColor = Color3.new(1, 1, 1)
+		Lighting.GlobalShadows = false
+		Lighting.EnvironmentDiffuseScale = 1
+		Lighting.EnvironmentSpecularScale = 1
+		Lighting.ExposureCompensation = 0
+		if math.abs(Lighting.ClockTime - 14) > 0.01 then
+			Lighting.ClockTime = 14
+		end
+		for _, child in ipairs(Lighting:GetChildren()) do
+			if child:IsA("Atmosphere") then
+				table.insert(fullbright.backup.Atmospheres, child)
+				child.Parent = nil
+			end
+		end
+	end)
+
+	fullbright.applying = false
+end
+
+local function stopFullbright()
+	fullbright.enabled = false
+	fullbright.token += 1
+
+	for _, connection in ipairs(fullbright.connections) do
+		pcall(function()
+			connection:Disconnect()
+		end)
+	end
+	fullbright.connections = {}
+
+	local backup = fullbright.backup
+	fullbright.backup = nil
+	if backup == nil then
+		return
+	end
+
+	pcall(function()
+		Lighting.Brightness = backup.Brightness
+		Lighting.Ambient = backup.Ambient
+		Lighting.OutdoorAmbient = backup.OutdoorAmbient
+		Lighting.FogStart = backup.FogStart
+		Lighting.FogEnd = backup.FogEnd
+		Lighting.FogColor = backup.FogColor
+		Lighting.GlobalShadows = backup.GlobalShadows
+		Lighting.EnvironmentDiffuseScale = backup.EnvironmentDiffuseScale
+		Lighting.EnvironmentSpecularScale = backup.EnvironmentSpecularScale
+		Lighting.ExposureCompensation = backup.ExposureCompensation
+		Lighting.ClockTime = backup.ClockTime
+		for _, atmosphere in ipairs(backup.Atmospheres) do
+			if atmosphere.Parent == nil then
+				atmosphere.Parent = Lighting
+			end
+		end
+		if backup.TimeChanger and backup.TimeChanger.Parent then
+			backup.TimeChanger.Disabled = false
+		end
+	end)
+end
 
 local function setFullbright(enabled)
 	if enabled then
-		if lightingBackup == nil then
-			lightingBackup = {
-				Ambient = Lighting.Ambient,
-				OutdoorAmbient = Lighting.OutdoorAmbient,
-				Brightness = Lighting.Brightness,
-				FogEnd = Lighting.FogEnd,
-				GlobalShadows = Lighting.GlobalShadows,
-			}
+		if fullbright.enabled then
+			return
 		end
-		Lighting.Ambient = Color3.new(1, 1, 1)
-		Lighting.OutdoorAmbient = Color3.new(1, 1, 1)
-		Lighting.Brightness = 2
-		Lighting.FogEnd = 100000
-		Lighting.GlobalShadows = false
-	elseif lightingBackup then
-		Lighting.Ambient = lightingBackup.Ambient
-		Lighting.OutdoorAmbient = lightingBackup.OutdoorAmbient
-		Lighting.Brightness = lightingBackup.Brightness
-		Lighting.FogEnd = lightingBackup.FogEnd
-		Lighting.GlobalShadows = lightingBackup.GlobalShadows
-		lightingBackup = nil
+
+		local playerScripts = LocalPlayer:FindFirstChild("PlayerScripts")
+		local timeChanger = playerScripts and playerScripts:FindFirstChild("TimeChanger")
+		fullbright.backup = {
+			Brightness = Lighting.Brightness,
+			Ambient = Lighting.Ambient,
+			OutdoorAmbient = Lighting.OutdoorAmbient,
+			FogStart = Lighting.FogStart,
+			FogEnd = Lighting.FogEnd,
+			FogColor = Lighting.FogColor,
+			GlobalShadows = Lighting.GlobalShadows,
+			EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
+			EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
+			ExposureCompensation = Lighting.ExposureCompensation,
+			ClockTime = Lighting.ClockTime,
+			Atmospheres = {},
+			TimeChanger = timeChanger,
+		}
+		if timeChanger and timeChanger:IsA("LocalScript") then
+			timeChanger.Disabled = true
+		end
+		fullbright.enabled = true
+
+		for _, prop in ipairs(FULLBRIGHT_PROPS) do
+			table.insert(fullbright.connections, Lighting:GetPropertyChangedSignal(prop):Connect(applyFullbright))
+		end
+		table.insert(fullbright.connections, Lighting.ChildAdded:Connect(function(child)
+			if child:IsA("Atmosphere") then
+				applyFullbright()
+			end
+		end))
+
+		applyFullbright()
+		fullbright.token += 1
+		local token = fullbright.token
+		task.spawn(function()
+			while fullbright.enabled and fullbright.token == token do
+				applyFullbright()
+				task.wait(0.5)
+			end
+		end)
+	else
+		stopFullbright()
 	end
 end
 
@@ -1739,7 +1863,7 @@ visuals:AddToggle({
 })
 
 visuals:AddToggle({
-	Name = "Fullbright",
+	Name = "Fullbright (persistent, removes atmosphere)",
 	Default = false,
 	Callback = function(value)
 		state.fullbright = value

@@ -880,10 +880,16 @@ end
 
 local Lighting = Instance.new("Lighting")
 Lighting.FogEnd = 10000
+Lighting.FogStart = 0
+Lighting.FogColor = Color3.new(1, 1, 1)
+Lighting.ClockTime = 14
 Lighting.GlobalShadows = true
 Lighting.Ambient = Color3.new(0, 0, 0)
 Lighting.OutdoorAmbient = Color3.new(0, 0, 0)
 Lighting.Brightness = 1
+Lighting.EnvironmentDiffuseScale = 1
+Lighting.EnvironmentSpecularScale = 1
+Lighting.ExposureCompensation = 0
 
 local UserInputService = Instance.new("Folder")
 UserInputService.InputBegan = newSignal()

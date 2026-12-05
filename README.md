@@ -24,7 +24,7 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 - Player Outline (Highlight: outline อย่างเดียว, AlwaysOnTop, เฉพาะ player)
 - Sleeper ESP / Body Bag ESP / Loot ESP (crate, barrel, supply drop)
 - **Held item model**: โมเดล 3D ของไอเทมที่ผู้เล่นถืออยู่ (Replication.Tools / SkinTemplates) ลอยเหนือหัว — AWP / MP5 / C4 / Dynamite ฯลฯ
-- Fullbright
+- **Fullbright (persistent)**: ลบ Atmosphere, ปิด `TimeChanger`, บังคับ Brightness/Ambient/Fog/ClockTime ทุก 0.5 วิ + ตาม property change — กันเกมปรับแสงอัตโนมัติทับ
 
 **Combat**
 - Aimbot (FOV, smoothing, team check, visible check ผ่าน raycast)
@@ -103,6 +103,7 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 - ไอคอนเป็น **Lucide** asset ID (ตรวจทุกตัวผ่าน `thumbnails.roblox.com` แล้ว state = Completed และภาพเป็นสีขาวล้วน จึงย้อมสีด้วย `ImageColor3` ได้): header, ปุ่ม minimize/expand/close, chevron ของ accordion, ปุ่ม slider, tab, ปุ่ม action
 - UI ใช้ **Linear / Raycast Precision** ตาม skill `roblox-fusion-linear-ui` (THEME / MOTION / B1 sidebar / C1 cards / T1 / S1 / O1 / A4+F2 / quick search / keybind pill / toast)
 - Player ESP / Highlight / held-item model ใช้ **reconcile timer** (1.5s / 2s) ทำให้ผู้เล่นที่เพิ่งเข้า, เกิดใหม่, หรือ stream เข้ามาทีหลังได้ ESP ครบโดยไม่ต้องกด toggle ใหม่
+- Fullbright: เกมมี `Players/0268_TimeChanger.luau` ที่ tween `Brightness/Ambient/FogColor` และ `Atmosphere.Density` ทุกครั้งที่เวลา/อากาศเปลี่ยน → ตัว client จึง disable `TimeChanger`, ถอด `Atmosphere`, และ enforce ค่าแสงซ้ำ (property change + 0.5s loop) แล้วคืนค่าทั้งหมดเมื่อปิด
 - Fusion 0.3 ถอด `StateObject:get()` ออกแล้ว — โค้ดอ่านค่าผ่าน `Fusion.peek`
 - bundle แปลง `require(script.*)` / `require(Package.*)` เป็น `__require("Path")` ทั้งหมด จึงรันได้ใน `loadstring` ที่ `script` เป็น `nil`
 - **ยังไม่ได้ทดสอบใน Roblox client จริง** — ที่ทดสอบคือ compile (luau-compile), `gamedata` unit tests, UI smoke (สร้าง window ทุกแท็บ + Data tab + heartbeat + toggle ESP + unload บน mock datamodel) และ decayfeed suite
@@ -135,7 +136,7 @@ Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tests\run_gamedata_test.ps1   # 98 checks
-powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 72 checks (mock datamodel)
+powershell -ExecutionPolicy Bypass -File tests\run_ui_smoke.ps1        # 83 checks (mock datamodel)
 powershell -ExecutionPolicy Bypass -File tests\run_feed_test.ps1       # 44 checks
 ```
 
