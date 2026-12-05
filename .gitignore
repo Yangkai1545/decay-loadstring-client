@@ -1,0 +1,8 @@
+# OS junk
+Thumbs.db
+.DS_Store
+
+# scratch files
+*.log
+*.tmp
+*.bak
