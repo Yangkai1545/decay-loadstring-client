@@ -5,42 +5,57 @@ Roblox `loadstring` scripts for the decayclient UI, served straight from GitHub 
 - owner: **Yangkai1545**
 - repo: **decay-loadstring-client**
 - branch: **main**
-- repo must be **public** for `raw.githubusercontent.com` to be readable without a token
+- repo เป็น **public** (Raw ต้อง public ถึงจะโหลดได้โดยไม่ต้องมี token)
 
 ## ไฟล์ในโปรเจกต์
 
-| ไฟล์ | สถานะ | หน้าที่ |
-|---|---|---|
-| `fusion-0.3-bundle.lua` | มีแล้ว | Fusion **0.3** (`v0.3-beta`, commit `77e6035`) bundle เป็นไฟล์เดียว คืนค่าเป็นตาราง `Fusion` |
-| `bootstrap.lua` | มีแล้ว | entry point สำหรับ `loadstring` — ดึง Fusion bundle แล้วโหลด `ui_lib.lua` / `main.lua` ให้อัตโนมัติถ้ามีไฟล์ |
-| `ui_lib.lua` | ยังไม่มี | UI module (Phase 3 ของ `ruleprompt.md`) |
-| `main.lua` | ยังไม่มี | client script (Phase 3 ของ `ruleprompt.md`) |
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `fusion-0.3-bundle.lua` | Fusion **0.3** (`v0.3-beta`, commit `77e6035`) bundle ไฟล์เดียว คืนค่าเป็นตาราง `Fusion` |
+| `ui_lib.lua` | UI library บน Fusion 0.3 (scoped): window B2 pill tabs, C3 cards, S1 slider, T1 toggle, O1 accordion, F2, animations — คืน `Library` |
+| `main.lua` | client script: Visuals + Combat, guard `getgenv()`, `Unload()` |
+| `bootstrap.lua` | entry point เดียว: ดึง Fusion bundle แล้วโหลด `ui_lib.lua` + `main.lua` |
+
+## ฟีเจอร์
+
+**Visuals**
+- Player ESP (ชื่อ / ระยะ / HP, RichText, team color)
+- Player Outline (Highlight: outline อย่างเดียว, AlwaysOnTop, เฉพาะ player)
+- Sleeper ESP / Body Bag ESP / Loot ESP (crate, barrel, supply drop)
+- Fullbright
+
+**Combat**
+- Aimbot (FOV, smoothing, team check, visible check ผ่าน raycast)
+- Aim part (Head / UpperTorso / LowerTorso / HumanoidRootPart)
+- FOV circle
+
+ไม่รวม movement (speed/jump/fly) ตามที่ตกลง — เลี่ยง anti-cheat
+ทุกอย่างเป็น client-side ไม่มีการยิง remote ของเกม
 
 ## URL ที่ใช้ได้ทันที
 
 ```
 https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/bootstrap.lua
-https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/fusion-0.3-bundle.lua
 https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/ui_lib.lua
 https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/main.lua
+https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/fusion-0.3-bundle.lua
 ```
 
 ## วิธีใช้ใน executor
-
-ทางที่แนะนำ (โหลดทุกอย่างผ่าน bootstrap):
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/bootstrap.lua"))()
 ```
 
-หรือเอา Fusion ตรง ๆ ไปใส่ `CONFIG.FUSION_URL` ของ `ui_lib.lua`:
+`bootstrap.lua` เซ็ต `getgenv().Fusion` และโหลด `ui_lib.lua` + `main.lua` ให้อัตโนมัติ คืนค่า `{ Fusion, UI, base, version }`
+
+หรือรัน `main.lua` ตรง ๆ (มันโหลด `ui_lib.lua` จาก Raw เอง):
 
 ```lua
-local Fusion = loadstring(game:HttpGet("https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/fusion-0.3-bundle.lua"))()
-print(Fusion.version.major, Fusion.version.minor) -- 0 3
+loadstring(game:HttpGet("https://raw.githubusercontent.com/Yangkai1545/decay-loadstring-client/main/main.lua"))()
 ```
 
-`bootstrap.lua` เซ็ต `getgenv().Fusion` และ `getgenv().DecayClientBase` ให้ด้วย และคืนค่าเป็นตาราง `{ Fusion, UI, base, version }`
+ปุ่ม **F2** เปิด/ปิดหน้าต่าง, ปุ่ม `x` มุมขวาบน = `Unload()` เต็มรูปแบบ
 
 ## อัปเดตไฟล์
 
@@ -51,11 +66,11 @@ git commit -m "update: ..."
 git push
 ```
 
-Raw cache อยู่ไม่กี่นาที `bootstrap.lua` เติม `?cb=<os.time()>` ให้เอง (`CONFIG.NO_CACHE`) ถ้าดึงตรงด้วยตัวเองให้เติม `?cb=1` ท้าย URL
+Raw cache อยู่ไม่กี่นาที `bootstrap.lua` / `main.lua` เติม `?cb=<os.time()>` ให้เอง ถ้าดึงตรงให้เติม `?cb=1` ท้าย URL
 
 ## หมายเหตุ
 
-- bundle แปลง `require(script.*)` / `require(Package.*)` ทั้งหมดเป็น `__require("Path")` แล้ว จึงรันได้ใน `loadstring` ที่ `script` เป็น `nil`
-- ไม่มี `require` ค้างในไฟล์, module graph ไม่มี cycle, 67 modules
-- ถ้าเปลี่ยนชื่อบัญชี/repo ให้แก้ `CONFIG.BASE_URL` ใน `bootstrap.lua` หรือตั้ง `getgenv().DECAYCLIENT_BASE` ก่อนรัน
+- Fusion 0.3 ถอด `StateObject:get()` ออกแล้ว — โค้ดอ่านค่าผ่าน `Fusion.peek`
+- bundle แปลง `require(script.*)` / `require(Package.*)` เป็น `__require("Path")` ทั้งหมด จึงรันได้ใน `loadstring` ที่ `script` เป็น `nil`
+- ยังไม่ได้ทดสอบใน Roblox client จริง: ที่ทดสอบคือ compile (Luau) + รัน `CreateWindow`/ทุก component ด้วย mock runtime ใน lune
 - Fusion เป็น MIT license — © 2023 Elttob (<https://github.com/Elttob/Fusion>)
